@@ -15,65 +15,124 @@ interface CartContextType {
 
 const CartContext = createContext<CartContextType | undefined>(undefined);
 
+function areSameToppings(listA: string[], listB: string[]): boolean {
+  if (listA.length !== listB.length) {
+    return false;
+  }
+  const sortedA = [...listA].sort();
+  const sortedB = [...listB].sort();
+  for (let i = 0; i < sortedA.length; i++) {
+    if (sortedA[i] !== sortedB[i]) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function isSameCartConfig(itemA: CartItem, itemB: CartItem): boolean {
+  if (itemA.productId !== itemB.productId) return false;
+  if (itemA.size !== itemB.size) return false;
+  if (itemA.sweetLevel !== itemB.sweetLevel) return false;
+  if (itemA.iceLevel !== itemB.iceLevel) return false;
+  return areSameToppings(itemA.toppings, itemB.toppings);
+}
+
 export function CartProvider({ children }: { children: React.ReactNode }) {
   const [items, setItems] = useState<CartItem[]>([]);
+  const [isLoaded, setIsLoaded] = useState(false);
 
   useEffect(() => {
     try {
       const saved = localStorage.getItem('brewlite_cart');
-      if (saved) setItems(JSON.parse(saved));
-    } catch (e) {}
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) {
+          setItems(parsed);
+        }
+      }
+    } catch {
+      // Bỏ qua nếu dữ liệu localStorage bị lỗi định dạng
+    } finally {
+      setIsLoaded(true);
+    }
   }, []);
 
   useEffect(() => {
+    if (!isLoaded) {
+      return;
+    }
     try {
       localStorage.setItem('brewlite_cart', JSON.stringify(items));
-    } catch (e) {}
-  }, [items]);
+    } catch {
+      // Bỏ qua nếu trình duyệt chặn localStorage
+    }
+  }, [items, isLoaded]);
 
   const addToCart = (newItem: CartItem) => {
     setItems((prev) => {
-      // Group by productId, size, sweetLevel, iceLevel, toppings
-      const existingIndex = prev.findIndex(
-        (i) =>
-          i.productId === newItem.productId &&
-          i.size === newItem.size &&
-          i.sweetLevel === newItem.sweetLevel &&
-          i.iceLevel === newItem.iceLevel &&
-          JSON.stringify(i.toppings) === JSON.stringify(newItem.toppings),
-      );
+      const nextItems: CartItem[] = [];
+      let foundExisting = false;
 
-      if (existingIndex > -1) {
-        const updated = [...prev];
-        updated[existingIndex].quantity += newItem.quantity;
-        return updated;
+      for (const item of prev) {
+        if (isSameCartConfig(item, newItem)) {
+          foundExisting = true;
+          nextItems.push({
+            ...item,
+            quantity: item.quantity + newItem.quantity,
+          });
+        } else {
+          nextItems.push(item);
+        }
       }
-      return [...prev, newItem];
+
+      if (!foundExisting) {
+        nextItems.push({
+          ...newItem,
+          toppings: [...newItem.toppings].sort(),
+        });
+      }
+
+      return nextItems;
     });
   };
 
   const updateQuantity = (id: string, delta: number) => {
-    setItems((prev) =>
-      prev
-        .map((item) => {
-          if (item.id === id) {
-            const newQty = item.quantity + delta;
-            return newQty > 0 ? { ...item, quantity: newQty } : null;
+    setItems((prev) => {
+      const nextItems: CartItem[] = [];
+      for (const item of prev) {
+        if (item.id === id) {
+          const newQty = item.quantity + delta;
+          if (newQty > 0) {
+            nextItems.push({ ...item, quantity: newQty });
           }
-          return item;
-        })
-        .filter(Boolean) as CartItem[],
-    );
+        } else {
+          nextItems.push(item);
+        }
+      }
+      return nextItems;
+    });
   };
 
   const removeFromCart = (id: string) => {
-    setItems((prev) => prev.filter((i) => i.id !== id));
+    setItems((prev) => {
+      const nextItems: CartItem[] = [];
+      for (const item of prev) {
+        if (item.id !== id) {
+          nextItems.push(item);
+        }
+      }
+      return nextItems;
+    });
   };
 
   const clearCart = () => setItems([]);
 
-  const totalAmount = items.reduce((sum, item) => sum + item.unitPrice * item.quantity, 0);
-  const totalQuantity = items.reduce((sum, item) => sum + item.quantity, 0);
+  let totalAmount = 0;
+  let totalQuantity = 0;
+  for (const item of items) {
+    totalAmount += item.unitPrice * item.quantity;
+    totalQuantity += item.quantity;
+  }
 
   return (
     <CartContext.Provider

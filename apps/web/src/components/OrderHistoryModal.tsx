@@ -4,11 +4,13 @@ import React, { useState, useEffect } from 'react';
 import { X, Receipt, Clock, CheckCircle, Coffee, AlertCircle } from 'lucide-react';
 import { api } from '../services/api';
 import { useAuth } from '../context/AuthContext';
+import { formatVnd } from '../utils/pricing.mjs';
 
 interface OrderHistoryModalProps {
   isOpen: boolean;
   onClose: () => void;
   onSelectOrder: (order: any) => void;
+  onOrderCancelled?: () => void;
 }
 
 const STATUS_STYLE: Record<string, { label: string; cls: string }> = {
@@ -19,17 +21,25 @@ const STATUS_STYLE: Record<string, { label: string; cls: string }> = {
   CANCELLED: { label: 'Đã hủy', cls: 'bg-red-100 text-red-700' },
 };
 
-export function OrderHistoryModal({ isOpen, onClose, onSelectOrder }: OrderHistoryModalProps) {
+export function OrderHistoryModal({
+  isOpen,
+  onClose,
+  onSelectOrder,
+  onOrderCancelled,
+}: OrderHistoryModalProps) {
   const { token, isAuthenticated } = useAuth();
   const [orders, setOrders] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [cancellingId, setCancellingId] = useState<string | null>(null);
+  const [cancelError, setCancelError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!isOpen || !isAuthenticated) return;
     let active = true;
     setIsLoading(true);
     setError(null);
+    setCancelError(null);
     api
       .getMyOrders(token || undefined)
       .then((data) => {
@@ -48,18 +58,34 @@ export function OrderHistoryModal({ isOpen, onClose, onSelectOrder }: OrderHisto
 
   if (!isOpen) return null;
 
-  const formatPrice = (p: number) =>
-    new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND' }).format(p);
-
   const handleCancelOrder = async (e: React.MouseEvent, orderId: string) => {
     e.stopPropagation();
+    if (cancellingId === orderId) {
+      return;
+    }
+
+    setCancellingId(orderId);
+    setCancelError(null);
     try {
       await api.cancelOrder(orderId, token || undefined);
-      setOrders((prev) =>
-        prev.map((o) => (o.id === orderId ? { ...o, status: 'CANCELLED' } : o)),
-      );
+      setOrders((prev) => {
+        const nextOrders = [];
+        for (const item of prev) {
+          if (item.id === orderId) {
+            nextOrders.push({ ...item, status: 'CANCELLED' });
+          } else {
+            nextOrders.push(item);
+          }
+        }
+        return nextOrders;
+      });
+      if (onOrderCancelled) {
+        onOrderCancelled();
+      }
     } catch (err: any) {
-      setError(err.message || 'Không thể hủy đơn hàng');
+      setCancelError(err.message || 'Không thể hủy đơn hàng');
+    } finally {
+      setCancellingId(null);
     }
   };
 
@@ -92,6 +118,12 @@ export function OrderHistoryModal({ isOpen, onClose, onSelectOrder }: OrderHisto
             <div className="p-4 bg-red-50 border border-red-200 rounded-2xl text-center space-y-1">
               <AlertCircle className="w-6 h-6 text-red-500 mx-auto" />
               <p className="text-xs text-red-700 font-medium">{error}</p>
+            </div>
+          )}
+
+          {!isLoading && cancelError && (
+            <div className="p-3 bg-red-50 border border-red-200 rounded-2xl text-xs text-red-700 font-medium">
+              {cancelError}
             </div>
           )}
 
@@ -137,7 +169,7 @@ export function OrderHistoryModal({ isOpen, onClose, onSelectOrder }: OrderHisto
                       </span>
                     </span>
                     <span className="font-bold text-amber-900">
-                      {formatPrice(order.totalAmount || 0)}
+                      {formatVnd(order.totalAmount || 0)}
                     </span>
                   </div>
                   {order.items?.length > 0 && (
@@ -148,10 +180,11 @@ export function OrderHistoryModal({ isOpen, onClose, onSelectOrder }: OrderHisto
                       </span>
                       {order.status === 'PENDING' && (
                         <button
+                          disabled={cancellingId === order.id}
                           onClick={(e) => handleCancelOrder(e, order.id)}
-                          className="px-2.5 py-1 bg-red-50 text-red-700 border border-red-200 rounded-lg text-[10px] font-bold hover:bg-red-100 transition-colors"
+                          className="px-2.5 py-1 bg-red-50 text-red-700 border border-red-200 rounded-lg text-[10px] font-bold hover:bg-red-100 transition-colors disabled:opacity-50"
                         >
-                          Hủy đơn
+                          {cancellingId === order.id ? 'Đang hủy...' : 'Hủy đơn'}
                         </button>
                       )}
                     </div>

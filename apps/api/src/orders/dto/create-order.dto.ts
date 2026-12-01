@@ -1,10 +1,13 @@
 import {
+  ArrayMinSize,
   IsArray,
+  IsIn,
   IsInt,
   IsNotEmpty,
   IsNumber,
   IsOptional,
   IsString,
+  Max,
   Min,
   ValidateNested,
 } from 'class-validator';
@@ -17,18 +20,24 @@ export class OrderItemDto {
 
   @IsString()
   @IsOptional()
+  @IsIn(['S', 'M', 'L'], { message: 'Kích cỡ (size) chỉ chấp nhận S, M hoặc L' })
   size?: string; // S, M, L
 
   @IsNumber()
   @IsOptional()
+  @Min(0, { message: 'Mức đường phải từ 0% đến 100%' })
+  @Max(100, { message: 'Mức đường phải từ 0% đến 100%' })
   sweetLevel?: number; // 0, 50, 70, 100
 
   @IsNumber()
   @IsOptional()
+  @Min(0, { message: 'Mức đá phải từ 0% đến 100%' })
+  @Max(100, { message: 'Mức đá phải từ 0% đến 100%' })
   iceLevel?: number; // 0, 50, 100
 
   @IsArray()
   @IsOptional()
+  @IsString({ each: true, message: 'Mỗi topping phải là chuỗi văn bản' })
   toppings?: string[];
 
   /**
@@ -46,6 +55,7 @@ export class OrderItemDto {
 
 export class CreateOrderDto {
   @IsArray()
+  @ArrayMinSize(1, { message: 'Giỏ hàng không được để trống' })
   @ValidateNested({ each: true })
   @Type(() => OrderItemDto)
   items: OrderItemDto[];

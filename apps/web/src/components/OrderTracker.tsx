@@ -1,8 +1,9 @@
 'use client';
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect } from 'react';
 import { X, CheckCircle, Clock, Coffee, Sparkles, XCircle, RefreshCw } from 'lucide-react';
 import { api } from '../services/api';
+import { formatVnd } from '../utils/pricing.mjs';
 
 interface OrderTrackerProps {
   order: any;
@@ -27,36 +28,42 @@ export function OrderTracker({ order, onClose }: OrderTrackerProps) {
   const [liveOrder, setLiveOrder] = useState<any>(order);
   const [refreshing, setRefreshing] = useState(false);
 
-  // Sync local state whenever parent passes a different order
-  useEffect(() => {
-    setLiveOrder(order);
-  }, [order]);
-
+  const orderId = liveOrder?.id;
   const currentStatus = liveOrder?.status || 'PENDING';
   const isCancelled = currentStatus === 'CANCELLED';
   const isTerminal = currentStatus === 'COMPLETED' || currentStatus === 'CANCELLED';
   const currentStep = STATUS_TO_STEP[currentStatus] ?? 0;
 
-  const fetchLatestOrder = useCallback(async (showSpinner = false) => {
-    if (!liveOrder?.id) return;
-    if (showSpinner) setRefreshing(true);
+  async function fetchLatestOrder(showSpinner = false) {
+    if (!orderId) {
+      return;
+    }
+    if (showSpinner) {
+      setRefreshing(true);
+    }
     try {
-      const fresh = await api.getOrder(liveOrder.id);
+      const fresh = await api.getOrder(orderId);
       if (fresh && fresh.id) {
-        setLiveOrder((prev: any) => ({
-          ...prev,
-          ...fresh,
-          items: fresh.items?.length ? fresh.items : prev?.items,
-        }));
+        setLiveOrder((prev: any) => {
+          const nextItems = fresh.items && fresh.items.length > 0 ? fresh.items : prev?.items;
+          return { ...prev, ...fresh, items: nextItems };
+        });
       }
     } catch {
-      // Keep current state if temporary network glitch occurs
+      // Giữ trạng thái hiện tại nếu mạng chập chờn tạm thời
     } finally {
-      if (showSpinner) setRefreshing(false);
+      if (showSpinner) {
+        setRefreshing(false);
+      }
     }
-  }, [liveOrder?.id]);
+  }
 
-  // Lock body scroll when tracker is open
+  // Đồng bộ khi người dùng chọn xem một đơn khác
+  useEffect(() => {
+    setLiveOrder(order);
+  }, [order]);
+
+  // Khóa cuộn trang nền khi popup đang mở
   useEffect(() => {
     const originalOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
@@ -65,9 +72,11 @@ export function OrderTracker({ order, onClose }: OrderTrackerProps) {
     };
   }, []);
 
-  // Poll real order status from Backend (synced with Barista KDS) every 3 seconds
+  // Tự động gọi API cập nhật trạng thái đơn mỗi 3 giây cho đến khi hoàn thành hoặc hủy
   useEffect(() => {
-    if (!liveOrder?.id || isTerminal) return;
+    if (!orderId || isTerminal) {
+      return;
+    }
 
     fetchLatestOrder(false);
     const interval = setInterval(() => {
@@ -77,12 +86,10 @@ export function OrderTracker({ order, onClose }: OrderTrackerProps) {
     return () => {
       clearInterval(interval);
     };
-  }, [liveOrder?.id, isTerminal, fetchLatestOrder]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [orderId, isTerminal]);
 
   if (!liveOrder) return null;
-
-  const formatPrice = (p: number) =>
-    new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND' }).format(p);
 
   return (
     <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
@@ -212,14 +219,14 @@ export function OrderTracker({ order, onClose }: OrderTrackerProps) {
                 )}
               </div>
               <span className="font-bold text-stone-900 shrink-0">
-                {formatPrice(item.unitPrice * item.quantity)}
+                {formatVnd(item.unitPrice * item.quantity)}
               </span>
             </div>
           ))}
 
           <div className="flex justify-between pt-2 font-bold text-sm text-stone-900">
             <span>Tổng thanh toán</span>
-            <span className="text-amber-900">{formatPrice(liveOrder.totalAmount || 0)}</span>
+            <span className="text-amber-900">{formatVnd(liveOrder.totalAmount || 0)}</span>
           </div>
         </div>
 

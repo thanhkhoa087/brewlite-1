@@ -3,6 +3,7 @@
 import React from 'react';
 import { Plus } from 'lucide-react';
 import { Product } from '../services/api';
+import { formatVnd } from '../utils/pricing.mjs';
 
 interface ProductCardProps {
   product: Product;
@@ -10,15 +11,34 @@ interface ProductCardProps {
 }
 
 export function ProductCard({ product, onSelect }: ProductCardProps) {
-  const formatPrice = (price: number) => {
-    return new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND' }).format(price);
+  const isOutOfStock = !product.isAvailable || product.stock <= 0;
+  const isLowStock = !isOutOfStock && product.stock <= 5;
+
+  const handleCardClick = () => {
+    if (isOutOfStock) {
+      return;
+    }
+    onSelect(product);
   };
 
+  let cardStyle =
+    'bg-white rounded-2xl p-3 shadow-sm border border-stone-100 flex space-x-3 transition-shadow';
+  if (isOutOfStock) {
+    cardStyle += ' opacity-60 cursor-not-allowed';
+  } else {
+    cardStyle += ' cursor-pointer hover:shadow-md active:scale-[0.99]';
+  }
+
+  let buttonStyle =
+    'w-7 h-7 rounded-full flex items-center justify-center transition-colors shadow-sm';
+  if (isOutOfStock) {
+    buttonStyle += ' bg-stone-300 text-stone-500 cursor-not-allowed';
+  } else {
+    buttonStyle += ' bg-amber-800 text-white hover:bg-amber-900';
+  }
+
   return (
-    <div
-      onClick={() => onSelect(product)}
-      className="bg-white rounded-2xl p-3 shadow-sm border border-stone-100 flex space-x-3 cursor-pointer hover:shadow-md transition-shadow active:scale-[0.99]"
-    >
+    <div onClick={handleCardClick} className={cardStyle}>
       {/* Thumbnail */}
       <div className="w-24 h-24 rounded-xl overflow-hidden bg-stone-100 flex-shrink-0 relative">
         <img
@@ -27,7 +47,12 @@ export function ProductCard({ product, onSelect }: ProductCardProps) {
           className="w-full h-full object-cover"
           loading="lazy"
         />
-        {product.stock <= 5 && (
+        {isOutOfStock && (
+          <span className="absolute bottom-1 left-1 bg-stone-800/90 text-white text-[9px] font-bold px-1.5 py-0.5 rounded">
+            Hết hàng
+          </span>
+        )}
+        {isLowStock && (
           <span className="absolute bottom-1 left-1 bg-red-600/90 text-white text-[9px] font-bold px-1.5 py-0.5 rounded">
             Sắp hết
           </span>
@@ -48,14 +73,17 @@ export function ProductCard({ product, onSelect }: ProductCardProps) {
 
         <div className="flex items-center justify-between mt-2">
           <span className="font-bold text-sm text-amber-900">
-            {formatPrice(product.basePrice)}
+            {formatVnd(product.basePrice)}
           </span>
           <button
+            disabled={isOutOfStock}
             onClick={(e) => {
               e.stopPropagation();
-              onSelect(product);
+              if (!isOutOfStock) {
+                onSelect(product);
+              }
             }}
-            className="w-7 h-7 rounded-full bg-amber-800 text-white flex items-center justify-center hover:bg-amber-900 transition-colors shadow-sm"
+            className={buttonStyle}
           >
             <Plus className="w-4 h-4" />
           </button>

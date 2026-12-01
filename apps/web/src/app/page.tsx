@@ -67,6 +67,7 @@ export default function HomePage() {
   const handleOrderSuccess = (order: any) => {
     setIsCheckoutOpen(false);
     setActiveOrder(order);
+    fetchProducts(activeCategory);
   };
 
   return (
@@ -206,6 +207,7 @@ export default function HomePage() {
         isOpen={isHistoryOpen}
         onClose={() => setIsHistoryOpen(false)}
         onSelectOrder={(order) => setActiveOrder(order)}
+        onOrderCancelled={() => fetchProducts(activeCategory)}
       />
 
       <AuthModal

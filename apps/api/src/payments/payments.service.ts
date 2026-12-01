@@ -3,55 +3,34 @@ import { PrismaService } from '../prisma/prisma.service';
 import { OrdersService } from '../orders/orders.service';
 import { ProcessPaymentDto } from './dto/process-payment.dto';
 
+export interface PaymentResult {
+  success: boolean;
+  orderId: string;
+  orderCode: string;
+  status: string;
+  amount?: number;
+  method?: string;
+  transactionCode?: string | null;
+  paidAt?: string;
+  isIdempotentReplay?: boolean;
+  message: string;
+}
+
 @Injectable()
 export class PaymentsService {
-  // In-memory idempotency cache fallback (used when DB is offline/mocked)
-  private idempotencyStore = new Map<string, any>();
-
   constructor(
     private readonly prisma: PrismaService,
     private readonly ordersService: OrdersService,
   ) {}
 
-  async processPayment(dto: ProcessPaymentDto, idempotencyKey?: string) {
-    // 1. Idempotency Check in PostgreSQL Payment table first (NFR-06 & ADR-005)
-    if (idempotencyKey) {
-      try {
-        if (this.prisma.payment?.findUnique) {
-          const existingPayment = await this.prisma.payment.findUnique({
-            where: { idempotencyKey },
-            include: { order: true },
-          });
-          if (existingPayment && existingPayment.status === 'COMPLETED') {
-            return {
-              success: true,
-              orderId: existingPayment.orderId,
-              orderCode: existingPayment.order?.orderCode || 'BWL-LIVE',
-              status: 'PAID',
-              amount: existingPayment.amount,
-              method: existingPayment.method,
-              transactionCode: existingPayment.transactionCode,
-              paidAt: existingPayment.paidAt?.toISOString() || existingPayment.createdAt.toISOString(),
-              isIdempotentReplay: true,
-              message: 'Giao dịch đã được ghi nhận trước đó (Idempotent response)',
-            };
-          }
-        }
-      } catch {
-        // Fallback to in-memory cache check
-      }
-
-      if (this.idempotencyStore.has(idempotencyKey)) {
-        const cached = this.idempotencyStore.get(idempotencyKey);
-        return {
-          ...cached,
-          isIdempotentReplay: true,
-          message: 'Giao dịch đã được ghi nhận trước đó (Idempotent response)',
-        };
-      }
+  async processPayment(dto: ProcessPaymentDto, idempotencyKey?: string): Promise<PaymentResult> {
+    // Bước 1: Kiểm tra Idempotency-Key để chống trừ tiền 2 lần
+    const replay = await this.findIdempotentReplay(idempotencyKey);
+    if (replay) {
+      return replay;
     }
 
-    // 2. Fetch order
+    // Bước 2: Lấy đơn hàng và kiểm tra trạng thái hợp lệ
     const order = await this.ordersService.findOne(dto.orderId);
     if (!order) {
       throw new NotFoundException(`Không tìm thấy đơn hàng ${dto.orderId}`);
@@ -71,66 +50,100 @@ export class PaymentsService {
       };
     }
 
-    // Always charge the server-calculated order totalAmount (never trust client-tampered amount)
+    if (order.status !== 'PENDING') {
+      throw new BadRequestException(
+        `Đơn hàng đang ở trạng thái ${order.status}, không thể xử lý thanh toán lại`,
+      );
+    }
+
+    // Luôn tính theo tổng tiền phía Server (không tin số tiền Client gửi lên)
     const chargeAmount = typeof order.totalAmount === 'number' ? order.totalAmount : dto.amount;
 
-    // 3. Simulate payment failure (Exception Flow E3)
+    // Bước 3: Nhánh mô phỏng thanh toán thất bại (số dư không đủ)
     if (dto.simulateScenario === 'INSUFFICIENT_FUNDS') {
-      await this.ordersService.updateStatus(order.id, 'CANCELLED');
-      if (this.ordersService.restoreStock) {
-        await this.ordersService.restoreStock(order.id);
-      }
-
-      try {
-        if (this.prisma.payment?.create) {
-          await this.prisma.payment.create({
-            data: {
-              orderId: order.id,
-              amount: chargeAmount,
-              method: dto.method as any,
-              status: 'FAILED',
-              transactionCode: `TX-FAIL-${Date.now()}`,
-              idempotencyKey: null,
-            },
-          });
-        }
-      } catch {
-        // Safe fallback when DB is mocked
-      }
-
-      const failResponse = {
-        success: false,
-        orderId: order.id,
-        status: 'FAILED',
-        error: 'Số dư tài khoản không đủ để thanh toán',
-      };
-      if (idempotencyKey) this.idempotencyStore.set(idempotencyKey, failResponse);
-      throw new BadRequestException(failResponse.error);
+      await this.handleInsufficientFunds(order, dto, chargeAmount);
     }
 
-    // 4. Successful Mock Payment (Happy Path)
+    // Bước 4: Nhánh thanh toán thành công
+    return this.completePayment(order, dto, chargeAmount, idempotencyKey);
+  }
+
+  private async findIdempotentReplay(idempotencyKey?: string) {
+    if (!idempotencyKey) {
+      return null;
+    }
+
+    const existingPayment = await this.prisma.payment.findUnique({
+      where: { idempotencyKey },
+      include: { order: true },
+    });
+
+    if (!existingPayment || existingPayment.status !== 'COMPLETED') {
+      return null;
+    }
+
+    const paidAtIso = existingPayment.paidAt
+      ? existingPayment.paidAt.toISOString()
+      : existingPayment.createdAt.toISOString();
+
+    return {
+      success: true,
+      orderId: existingPayment.orderId,
+      orderCode: existingPayment.order?.orderCode || 'BWL-LIVE',
+      status: 'PAID',
+      amount: existingPayment.amount,
+      method: existingPayment.method,
+      transactionCode: existingPayment.transactionCode,
+      paidAt: paidAtIso,
+      isIdempotentReplay: true,
+      message: 'Giao dịch đã được ghi nhận trước đó (Idempotent response)',
+    };
+  }
+
+  private async handleInsufficientFunds(order: any, dto: ProcessPaymentDto, chargeAmount: number) {
+    await this.ordersService.updateStatus(order.id, 'CANCELLED');
+    if (this.ordersService.restoreStock) {
+      await this.ordersService.restoreStock(order.id);
+    }
+
+    await this.prisma.payment.create({
+      data: {
+        orderId: order.id,
+        amount: chargeAmount,
+        method: dto.method as any,
+        status: 'FAILED',
+        transactionCode: `TX-FAIL-${Date.now()}`,
+        idempotencyKey: null,
+      },
+    });
+
+    throw new BadRequestException('Số dư tài khoản không đủ để thanh toán');
+  }
+
+  private async completePayment(
+    order: any,
+    dto: ProcessPaymentDto,
+    chargeAmount: number,
+    idempotencyKey?: string,
+  ) {
     const transactionCode = `TX-${dto.method}-${Date.now()}`;
+    const paidAt = new Date();
+
     await this.ordersService.updateStatus(order.id, 'PAID');
 
-    try {
-      if (this.prisma.payment?.create) {
-        await this.prisma.payment.create({
-          data: {
-            orderId: order.id,
-            amount: chargeAmount,
-            method: dto.method as any,
-            status: 'COMPLETED',
-            transactionCode,
-            idempotencyKey: idempotencyKey || null,
-            paidAt: new Date(),
-          },
-        });
-      }
-    } catch {
-      // Prisma mock fallback
-    }
+    await this.prisma.payment.create({
+      data: {
+        orderId: order.id,
+        amount: chargeAmount,
+        method: dto.method as any,
+        status: 'COMPLETED',
+        transactionCode,
+        idempotencyKey: idempotencyKey || null,
+        paidAt,
+      },
+    });
 
-    const responsePayload = {
+    return {
       success: true,
       orderId: order.id,
       orderCode: order.orderCode || 'BWL-LIVE',
@@ -138,14 +151,8 @@ export class PaymentsService {
       amount: chargeAmount,
       method: dto.method,
       transactionCode,
-      paidAt: new Date().toISOString(),
+      paidAt: paidAt.toISOString(),
       message: 'Thanh toán thành công! Đơn hàng đang được chuẩn bị.',
     };
-
-    if (idempotencyKey) {
-      this.idempotencyStore.set(idempotencyKey, responsePayload);
-    }
-
-    return responsePayload;
   }
 }

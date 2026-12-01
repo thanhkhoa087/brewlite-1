@@ -1,10 +1,11 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
-import { X, CreditCard, Wallet, ShieldCheck, Loader2 } from 'lucide-react';
+import { X, CreditCard, ShieldCheck, Loader2 } from 'lucide-react';
 import { useCart } from '../context/CartContext';
 import { useAuth } from '../context/AuthContext';
 import { api } from '../services/api';
+import { computeCartSummary, formatVnd } from '../utils/pricing.mjs';
 
 interface CheckoutModalProps {
   isOpen: boolean;
@@ -19,12 +20,14 @@ export function CheckoutModal({
   onOrderSuccess,
   promoCode,
 }: CheckoutModalProps) {
-  const { items, totalAmount, clearCart } = useCart();
+  const { items, clearCart } = useCart();
   const { token } = useAuth();
   const [method, setMethod] = useState<'MOMO' | 'VNPAY' | 'CREDIT_CARD'>('MOMO');
   const [note, setNote] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
+  const [pendingOrder, setPendingOrder] = useState<any | null>(null);
+  const [idempotencyKey, setIdempotencyKey] = useState<string | null>(null);
 
   useEffect(() => {
     if (isOpen) {
@@ -33,40 +36,59 @@ export function CheckoutModal({
       return () => {
         document.body.style.overflow = originalOverflow;
       };
+    } else {
+      // Reset đơn chờ và khóa idempotency khi đóng modal
+      setPendingOrder(null);
+      setIdempotencyKey(null);
+      setErrorMessage('');
     }
   }, [isOpen]);
 
   if (!isOpen) return null;
 
-  const discount = promoCode === 'SGUFREE' ? 15000 : 0;
-  const finalAmount = Math.max(0, totalAmount - discount);
-
-  const formatPrice = (p: number) =>
-    new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND' }).format(p);
+  const summary = computeCartSummary(items, promoCode);
+  const finalAmount = summary.finalAmount;
 
   const handleCheckout = async () => {
+    if (isSubmitting) {
+      return;
+    }
+
     setIsSubmitting(true);
     setErrorMessage('');
 
     try {
-      // 1. Create Order (POST /orders)
-      const order = await api.createOrder(items, token || undefined, note, promoCode);
+      // Bước 1: Chỉ tạo đơn mới nếu chưa có đơn PENDING từ lần thử trước (tránh tạo đơn trùng & trừ kho 2 lần)
+      let orderToPay = pendingOrder;
+      if (!orderToPay) {
+        orderToPay = await api.createOrder(items, token || undefined, note, promoCode);
+        setPendingOrder(orderToPay);
+      }
 
-      // 2. Generate Client Idempotency Key (UUIDv4 simulation)
-      const idempotencyKey = `idem_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
+      // Bước 2: Dùng lại cùng Idempotency-Key nếu đang thử thanh toán lại cho đơn cũ
+      let keyToUse = idempotencyKey;
+      if (!keyToUse) {
+        keyToUse = `idem_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
+        setIdempotencyKey(keyToUse);
+      }
 
-      // 3. Process Payment (POST /payments/process)
+      // Bước 3: Thanh toán (POST /payments/process)
+      const chargeAmount =
+        typeof orderToPay.totalAmount === 'number' ? orderToPay.totalAmount : finalAmount;
+
       const paymentRes = await api.processPayment(
-        order.id,
+        orderToPay.id,
         method,
-        order.totalAmount || finalAmount,
-        idempotencyKey,
+        chargeAmount,
+        keyToUse,
       );
 
-      // Clear cart on success
+      // Thanh toán thành công -> xóa giỏ hàng và reset đơn chờ
+      setPendingOrder(null);
+      setIdempotencyKey(null);
       clearCart();
       onClose();
-      onOrderSuccess({ ...order, payment: paymentRes, status: 'PAID' });
+      onOrderSuccess({ ...orderToPay, payment: paymentRes, status: 'PAID' });
     } catch (err: any) {
       setErrorMessage(err.message || 'Thanh toán thất bại, vui lòng thử lại');
     } finally {
@@ -182,7 +204,7 @@ export function CheckoutModal({
             <div>
               <span className="text-stone-500 block">Số tiền cần thanh toán</span>
             </div>
-            <span className="text-base font-bold text-amber-900">{formatPrice(finalAmount)}</span>
+            <span className="text-base font-bold text-amber-900">{formatVnd(finalAmount)}</span>
           </div>
 
           {/* Submit */}
@@ -197,7 +219,7 @@ export function CheckoutModal({
                 <span>Đang xử lý giao dịch...</span>
               </>
             ) : (
-              <span>Thanh toán ngay ({formatPrice(finalAmount)})</span>
+              <span>Thanh toán ngay ({formatVnd(finalAmount)})</span>
             )}
           </button>
         </div>

@@ -4,6 +4,7 @@ import React, { useState, useEffect } from 'react';
 import { X, Trash2, Plus, Minus, ArrowRight, Tag } from 'lucide-react';
 import { useCart } from '../context/CartContext';
 import { useAuth } from '../context/AuthContext';
+import { computeCartSummary, formatVnd } from '../utils/pricing.mjs';
 
 interface CartDrawerProps {
   isOpen: boolean;
@@ -16,6 +17,7 @@ export function CartDrawer({ isOpen, onClose, onProceedToCheckout }: CartDrawerP
   const { isAuthenticated } = useAuth();
   const [promoInput, setPromoInput] = useState('');
   const [appliedPromo, setAppliedPromo] = useState<string | null>(null);
+  const [promoError, setPromoError] = useState('');
 
   useEffect(() => {
     if (isOpen) {
@@ -29,18 +31,25 @@ export function CartDrawer({ isOpen, onClose, onProceedToCheckout }: CartDrawerP
 
   if (!isOpen) return null;
 
-  const discount = appliedPromo === 'SGUFREE' ? 15000 : 0;
-  const finalAmount = Math.max(0, totalAmount - discount);
-
-  const formatPrice = (p: number) =>
-    new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND' }).format(p);
+  const summary = computeCartSummary(items, appliedPromo);
+  const discount = summary.discountAmount;
+  const finalAmount = summary.finalAmount;
 
   const handleApplyPromo = () => {
-    if (promoInput.trim().toUpperCase() === 'SGUFREE') {
+    const normalizedCode = promoInput.trim().toUpperCase();
+    if (normalizedCode === 'SGUFREE') {
       setAppliedPromo('SGUFREE');
+      setPromoError('');
     } else {
-      alert('Mã khuyến mãi không hợp lệ');
+      setAppliedPromo(null);
+      setPromoError('Mã khuyến mãi không hợp lệ (Thử nhập: SGUFREE)');
     }
+  };
+
+  const handleRemovePromo = () => {
+    setAppliedPromo(null);
+    setPromoInput('');
+    setPromoError('');
   };
 
   return (
@@ -90,7 +99,7 @@ export function CartDrawer({ isOpen, onClose, onProceedToCheckout }: CartDrawerP
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
                   </div>
-                  {item.category === 'Bánh ngọt' || (item.sweetLevel === 0 && item.iceLevel === 0 && item.toppings.length === 0) ? (
+                  {item.category === 'Bánh ngọt' ? (
                     <p className="text-[11px] text-stone-500 mt-0.5">
                       Khẩu phần: Tiêu chuẩn • Bánh nướng nóng giòn
                     </p>
@@ -106,7 +115,7 @@ export function CartDrawer({ isOpen, onClose, onProceedToCheckout }: CartDrawerP
                   )}
                   <div className="flex items-center justify-between mt-2">
                     <span className="font-bold text-xs text-amber-900">
-                      {formatPrice(item.unitPrice * item.quantity)}
+                      {formatVnd(item.unitPrice * item.quantity)}
                     </span>
                     <div className="flex items-center space-x-1.5 bg-white px-2 py-0.5 rounded-lg border border-stone-200">
                       <button
@@ -136,40 +145,59 @@ export function CartDrawer({ isOpen, onClose, onProceedToCheckout }: CartDrawerP
         {items.length > 0 && (
           <div className="p-4 border-t border-stone-100 bg-stone-50 space-y-3">
             {/* Promo */}
-            <div className="flex space-x-2">
-              <div className="relative flex-1">
-                <Tag className="w-4 h-4 text-stone-400 absolute left-3 top-2.5" />
-                <input
-                  type="text"
-                  placeholder="Mã giảm giá (Thử: SGUFREE)"
-                  value={promoInput}
-                  onChange={(e) => setPromoInput(e.target.value)}
-                  className="w-full pl-9 pr-3 py-2 bg-white border border-stone-200 rounded-xl text-xs uppercase font-medium focus:outline-none focus:border-amber-800"
-                />
+            <div className="space-y-1.5">
+              <div className="flex space-x-2">
+                <div className="relative flex-1">
+                  <Tag className="w-4 h-4 text-stone-400 absolute left-3 top-2.5" />
+                  <input
+                    type="text"
+                    placeholder="Mã giảm giá (Thử: SGUFREE)"
+                    value={promoInput}
+                    onChange={(e) => {
+                      setPromoInput(e.target.value);
+                      if (promoError) {
+                        setPromoError('');
+                      }
+                    }}
+                    className="w-full pl-9 pr-3 py-2 bg-white border border-stone-200 rounded-xl text-xs uppercase font-medium focus:outline-none focus:border-amber-800"
+                  />
+                </div>
+                {appliedPromo ? (
+                  <button
+                    onClick={handleRemovePromo}
+                    className="px-3 py-2 bg-red-50 text-red-700 border border-red-200 rounded-xl text-xs font-semibold hover:bg-red-100"
+                  >
+                    Gỡ mã
+                  </button>
+                ) : (
+                  <button
+                    onClick={handleApplyPromo}
+                    className="px-3 py-2 bg-stone-800 text-white rounded-xl text-xs font-semibold hover:bg-stone-900"
+                  >
+                    Áp dụng
+                  </button>
+                )}
               </div>
-              <button
-                onClick={handleApplyPromo}
-                className="px-3 py-2 bg-stone-800 text-white rounded-xl text-xs font-semibold hover:bg-stone-900"
-              >
-                Áp dụng
-              </button>
+              {promoError && (
+                <p className="text-[11px] text-red-600 font-medium px-1">{promoError}</p>
+              )}
             </div>
 
             {/* Calculations */}
             <div className="space-y-1.5 text-xs">
               <div className="flex justify-between text-stone-500">
                 <span>Tạm tính</span>
-                <span>{formatPrice(totalAmount)}</span>
+                <span>{formatVnd(totalAmount)}</span>
               </div>
               {appliedPromo && (
                 <div className="flex justify-between text-emerald-600 font-medium">
                   <span>Khuyến mãi ({appliedPromo})</span>
-                  <span>-{formatPrice(discount)}</span>
+                  <span>-{formatVnd(discount)}</span>
                 </div>
               )}
               <div className="flex justify-between text-stone-900 font-bold text-sm border-t border-stone-200 pt-1.5">
                 <span>Tổng thanh toán</span>
-                <span className="text-amber-900">{formatPrice(finalAmount)}</span>
+                <span className="text-amber-900">{formatVnd(finalAmount)}</span>
               </div>
             </div>
 

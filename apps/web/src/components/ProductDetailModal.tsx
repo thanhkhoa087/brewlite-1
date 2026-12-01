@@ -1,9 +1,10 @@
 'use client';
 
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect } from 'react';
 import { X, Plus, Minus, Check, Flame } from 'lucide-react';
 import { Product, CartItem } from '../services/api';
 import { useCart } from '../context/CartContext';
+import { computeCustomizedUnitPrice, formatVnd } from '../utils/pricing.mjs';
 
 interface ProductDetailModalProps {
   product: Product | null;
@@ -49,7 +50,6 @@ export function ProductDetailModal({ product, onClose }: ProductDetailModalProps
   const [iceLevel, setIceLevel] = useState(100);
   const [selectedToppings, setSelectedToppings] = useState<string[]>([]);
   const [quantity, setQuantity] = useState(1);
-  const contentRef = useRef<HTMLDivElement>(null);
 
   const isBakery = product?.category === 'Bánh ngọt';
   const availableToppings = isBakery
@@ -84,48 +84,83 @@ export function ProductDetailModal({ product, onClose }: ProductDetailModalProps
 
   if (!product) return null;
 
-  const currentSizeExtra = isBakery ? 0 : SIZES.find((s) => s.val === size)?.extra || 0;
-  const toppingsTotal = selectedToppings.reduce((sum, topName) => {
-    const item = availableToppings.find((t) => t.name === topName);
-    return sum + (item ? item.price : 0);
-  }, 0);
+  const maxStock = Math.max(0, product.stock);
+  const isOutOfStock = !product.isAvailable || maxStock <= 0;
 
-  const unitPrice = product.basePrice + currentSizeExtra + toppingsTotal;
+  const selectedToppingPrices: number[] = [];
+  if (!isBakery) {
+    for (const topName of selectedToppings) {
+      for (const topItem of availableToppings) {
+        if (topItem.name === topName) {
+          selectedToppingPrices.push(topItem.price);
+          break;
+        }
+      }
+    }
+  }
+
+  const unitPrice = computeCustomizedUnitPrice(
+    product.basePrice,
+    size,
+    selectedToppingPrices,
+    isBakery,
+  );
   const totalPrice = unitPrice * quantity;
 
   const toggleTopping = (name: string) => {
-    setSelectedToppings((prev) =>
-      prev.includes(name) ? prev.filter((t) => t !== name) : [...prev, name],
-    );
+    setSelectedToppings((prev) => {
+      if (prev.includes(name)) {
+        const nextList: string[] = [];
+        for (const t of prev) {
+          if (t !== name) {
+            nextList.push(t);
+          }
+        }
+        return nextList;
+      }
+      return [...prev, name];
+    });
+  };
+
+  const handleIncreaseQuantity = () => {
+    if (quantity < maxStock) {
+      setQuantity(quantity + 1);
+    }
+  };
+
+  const handleDecreaseQuantity = () => {
+    if (quantity > 1) {
+      setQuantity(quantity - 1);
+    }
   };
 
   const handleAddToCart = () => {
+    if (isOutOfStock) {
+      return;
+    }
+
+    const sortedToppings = isBakery ? [] : [...selectedToppings].sort();
+    const finalSize = isBakery ? 'M' : size;
+    const finalSweet = isBakery ? 0 : sweetLevel;
+    const finalIce = isBakery ? 0 : iceLevel;
+    const sizeKey = isBakery ? 'STD' : size;
+
     const cartItem: CartItem = {
-      id: `${product.id}-${isBakery ? 'STD' : size}-${isBakery ? 0 : sweetLevel}-${isBakery ? 0 : iceLevel}-${selectedToppings.sort().join('-')}`,
+      id: `${product.id}-${sizeKey}-${finalSweet}-${finalIce}-${sortedToppings.join('-')}`,
       productId: product.id,
       name: product.name,
       category: product.category,
       basePrice: product.basePrice,
-      size: isBakery ? 'M' : size,
-      sweetLevel: isBakery ? 0 : sweetLevel,
-      iceLevel: isBakery ? 0 : iceLevel,
-      toppings: isBakery ? [] : selectedToppings,
+      size: finalSize,
+      sweetLevel: finalSweet,
+      iceLevel: finalIce,
+      toppings: sortedToppings,
       unitPrice,
       quantity,
       imageUrl: product.imageUrl,
     };
     addToCart(cartItem);
     onClose();
-  };
-
-  const formatPrice = (p: number) =>
-    new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND' }).format(p);
-
-  // Chuyển sự kiện lăn chuột ở bất kỳ đâu trên card vào vùng nội dung cuộn được
-  const handleCardWheel = (e: React.WheelEvent) => {
-    if (contentRef.current && !contentRef.current.contains(e.target as Node)) {
-      contentRef.current.scrollTop += e.deltaY;
-    }
   };
 
   return (
@@ -136,7 +171,6 @@ export function ProductDetailModal({ product, onClose }: ProductDetailModalProps
       <div
         className="bg-white w-full max-w-md rounded-t-3xl sm:rounded-3xl max-h-[90vh] flex flex-col shadow-2xl overflow-hidden animate-in slide-in-from-bottom duration-200 overscroll-contain"
         onClick={(e) => e.stopPropagation()}
-        onWheel={handleCardWheel}
       >
         {/* Header Image */}
         <div className="relative h-48 w-full bg-stone-100 flex-shrink-0 select-none">
@@ -151,7 +185,6 @@ export function ProductDetailModal({ product, onClose }: ProductDetailModalProps
 
         {/* Content Body */}
         <div
-          ref={contentRef}
           className="p-4 overflow-y-auto space-y-4 flex-1 overscroll-contain"
           style={{ WebkitOverflowScrolling: 'touch' }}
         >
@@ -182,7 +215,7 @@ export function ProductDetailModal({ product, onClose }: ProductDetailModalProps
                   >
                     <div>{s.label}</div>
                     <div className="text-[10px] text-stone-400 mt-0.5">
-                      {s.extra > 0 ? `+${formatPrice(s.extra)}` : 'Chuẩn'}
+                      {s.extra > 0 ? `+${formatVnd(s.extra)}` : 'Chuẩn'}
                     </div>
                   </button>
                 ))}
@@ -280,7 +313,7 @@ export function ProductDetailModal({ product, onClose }: ProductDetailModalProps
                         </div>
                         <span>{top.name}</span>
                       </div>
-                      <span className="font-semibold text-stone-500">+{formatPrice(top.price)}</span>
+                      <span className="font-semibold text-stone-500">+{formatVnd(top.price)}</span>
                     </div>
                   );
                 })}
@@ -293,15 +326,17 @@ export function ProductDetailModal({ product, onClose }: ProductDetailModalProps
         <div className="p-4 border-t border-stone-100 bg-stone-50 flex items-center space-x-3 flex-shrink-0">
           <div className="flex items-center space-x-2 bg-white px-2.5 py-1.5 rounded-xl border border-stone-200">
             <button
-              onClick={() => setQuantity((q) => Math.max(1, q - 1))}
-              className="text-stone-500 hover:text-stone-900 p-1"
+              onClick={handleDecreaseQuantity}
+              disabled={quantity <= 1 || isOutOfStock}
+              className="text-stone-500 hover:text-stone-900 p-1 disabled:opacity-40"
             >
               <Minus className="w-4 h-4" />
             </button>
             <span className="font-bold text-sm text-stone-900 w-5 text-center">{quantity}</span>
             <button
-              onClick={() => setQuantity((q) => q + 1)}
-              className="text-stone-500 hover:text-stone-900 p-1"
+              onClick={handleIncreaseQuantity}
+              disabled={quantity >= maxStock || isOutOfStock}
+              className="text-stone-500 hover:text-stone-900 p-1 disabled:opacity-40"
             >
               <Plus className="w-4 h-4" />
             </button>
@@ -309,10 +344,11 @@ export function ProductDetailModal({ product, onClose }: ProductDetailModalProps
 
           <button
             onClick={handleAddToCart}
-            className="flex-1 bg-amber-800 text-white font-bold py-3 px-4 rounded-xl shadow-md hover:bg-amber-900 active:scale-[0.98] transition-all flex items-center justify-between text-xs"
+            disabled={isOutOfStock}
+            className="flex-1 bg-amber-800 text-white font-bold py-3 px-4 rounded-xl shadow-md hover:bg-amber-900 active:scale-[0.98] transition-all flex items-center justify-between text-xs disabled:bg-stone-400 disabled:cursor-not-allowed"
           >
-            <span>Thêm vào giỏ</span>
-            <span>{formatPrice(totalPrice)}</span>
+            <span>{isOutOfStock ? 'Tạm hết hàng' : 'Thêm vào giỏ'}</span>
+            <span>{formatVnd(totalPrice)}</span>
           </button>
         </div>
       </div>

@@ -18,7 +18,9 @@
     "test:watch": "jest --watch",
     "test:cov": "jest --coverage",
     "test:integration": "jest --config ./test/jest-integration.json",
-    "seed": "ts-node src/products/seed.ts"
+    "seed": "ts-node src/products/seed.ts",
+    "seed:demo": "ts-node src/products/seed-demo.ts",
+    "seed:reset": "ts-node src/products/seed-demo.ts --reset"
   },
   "dependencies": {
     "@nestjs/common": "^10.0.0",

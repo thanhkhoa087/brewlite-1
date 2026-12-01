@@ -34,3 +34,6 @@ Thumbs.db
 .idea/
 .vscode/
 *.swp
+
+# Local study notes (do not push to GitHub)
+study_notes/

@@ -12,6 +12,11 @@ export class AuthService {
   ) {}
 
   async register(dto: RegisterDto) {
+    const trimmedFullName = (dto.fullName || '').trim();
+    if (!trimmedFullName) {
+      throw new BadRequestException('Họ tên không được để trống');
+    }
+
     const existing = await this.prisma.user.findUnique({
       where: { email: dto.email },
     });
@@ -22,12 +27,14 @@ export class AuthService {
     const salt = await bcrypt.genSalt(10);
     const passwordHash = await bcrypt.hash(dto.password, salt);
 
+    const trimmedPhone = dto.phoneNumber ? dto.phoneNumber.trim() : null;
+
     const user = await this.prisma.user.create({
       data: {
         email: dto.email,
         passwordHash,
-        fullName: dto.fullName,
-        phoneNumber: dto.phoneNumber || null,
+        fullName: trimmedFullName,
+        phoneNumber: trimmedPhone || null,
       },
     });
 
