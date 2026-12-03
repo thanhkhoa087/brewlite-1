@@ -37,3 +37,5 @@ Thumbs.db
 
 # Local study notes (do not push to GitHub)
 study_notes/
+
+*.tsbuildinfo
