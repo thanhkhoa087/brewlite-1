@@ -100,4 +100,9 @@ describe('ProductsService (Unit Test - API-T01 & BOM Inventory)', () => {
     expect(ingredients.length).toBeGreaterThanOrEqual(2);
     expect(ingredients[0]).toHaveProperty('stockQuantity');
   });
+
+  it('AVAILABILITY: findAll should return empty array without falling back to INITIAL_PRODUCTS when DB returns []', async () => {
+    const emptyCategory = await service.findAll('Danh mục không tồn tại');
+    expect(emptyCategory).toEqual([]);
+  });
 });

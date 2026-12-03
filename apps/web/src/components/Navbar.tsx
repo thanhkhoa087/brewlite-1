@@ -8,11 +8,10 @@ import { useAuth } from '../context/AuthContext';
 
 interface NavbarProps {
   onOpenCart: () => void;
-  onOpenAuth: () => void;
   onOpenHistory?: () => void;
 }
 
-export function Navbar({ onOpenCart, onOpenAuth, onOpenHistory }: NavbarProps) {
+export function Navbar({ onOpenCart, onOpenHistory }: NavbarProps) {
   const { totalQuantity } = useCart();
   const { user, logout, isAuthenticated } = useAuth();
   const isStaff = ['BARISTA', 'MANAGER', 'ADMIN'].includes(user?.role || '');
@@ -56,7 +55,7 @@ export function Navbar({ onOpenCart, onOpenAuth, onOpenHistory }: NavbarProps) {
               )}
               <div className="flex items-center space-x-2 bg-amber-50 py-1 px-2.5 rounded-full border border-amber-200">
                 <span className="text-xs font-semibold text-amber-900 max-w-[80px] truncate">
-                  {user?.fullName || 'User'}
+                  {user?.fullName || 'Khách hàng'}
                 </span>
                 <button
                   onClick={logout}
@@ -68,13 +67,13 @@ export function Navbar({ onOpenCart, onOpenAuth, onOpenHistory }: NavbarProps) {
               </div>
             </div>
           ) : (
-            <button
-              onClick={onOpenAuth}
+            <Link
+              href="/login"
               className="p-2 text-stone-700 hover:text-amber-800 transition-colors rounded-full hover:bg-stone-100"
               title="Đăng nhập"
             >
               <UserIcon className="w-5 h-5" />
-            </button>
+            </Link>
           )}
 
           {/* Cart Icon with Counter */}

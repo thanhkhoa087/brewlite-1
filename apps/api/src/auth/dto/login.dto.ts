@@ -1,4 +1,4 @@
-import { IsEmail, IsNotEmpty, IsOptional, IsString, MinLength } from 'class-validator';
+import { IsEmail, IsNotEmpty, IsOptional, IsString, Matches, MinLength } from 'class-validator';
 
 export class LoginDto {
   @IsEmail({}, { message: 'Email không đúng định dạng' })
@@ -16,7 +16,7 @@ export class RegisterDto {
   email: string;
 
   @IsNotEmpty({ message: 'Mật khẩu không được để trống' })
-  @MinLength(6, { message: 'Mật khẩu phải từ 6 ký tự trở lên' })
+  @MinLength(8, { message: 'Mật khẩu tối thiểu 8 ký tự' })
   password: string;
 
   @IsString({ message: 'Họ tên phải là chuỗi văn bản' })
@@ -25,5 +25,8 @@ export class RegisterDto {
 
   @IsOptional()
   @IsString({ message: 'Số điện thoại phải là chuỗi văn bản' })
+  @Matches(/^(0|\+84)\d{9}$/, {
+    message: 'Số điện thoại không hợp lệ (gồm 10 số, bắt đầu bằng 0 hoặc +84)',
+  })
   phoneNumber?: string;
 }

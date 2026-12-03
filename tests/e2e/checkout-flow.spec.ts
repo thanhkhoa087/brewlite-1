@@ -27,6 +27,22 @@ describe('BrewLite E2E Checkout, Cancel & Concurrency Flow (E2E-T01)', () => {
     const users = new Map<string, any>();
     const products = new Map<string, any>();
     const ingredients = new Map<string, any>();
+    const promotions = new Map<string, any>([
+      [
+        'SGUFREE',
+        {
+          id: 'promo-sgufree',
+          code: 'SGUFREE',
+          discountType: 'FIXED_AMOUNT',
+          discountValue: 15000,
+          minOrderAmount: 0,
+          maxDiscountAmount: 15000,
+          validFrom: new Date('2024-01-01T00:00:00.000Z'),
+          validTo: new Date('2030-12-31T23:59:59.000Z'),
+          isActive: true,
+        },
+      ],
+    ]);
     const orders = new Map<string, any>();
     const payments = new Map<string, any>();
     INITIAL_PRODUCTS.forEach((p) => products.set(p.id, { ...p }));
@@ -92,6 +108,11 @@ describe('BrewLite E2E Checkout, Cancel & Concurrency Flow (E2E-T01)', () => {
           });
         }),
       },
+      promotion: {
+        findUnique: jest.fn().mockImplementation(({ where }) =>
+          Promise.resolve(where?.code ? promotions.get(where.code) || null : null),
+        ),
+      },
       order: {
         create: jest.fn().mockImplementation(({ data }) => {
           const id = `ord_e2e_${orders.size + 1}`;
@@ -122,6 +143,18 @@ describe('BrewLite E2E Checkout, Cancel & Concurrency Flow (E2E-T01)', () => {
         create: jest.fn().mockImplementation(({ data }) => {
           const rec = { id: `pay_e2e_${payments.size + 1}`, createdAt: new Date(), order: orders.get(data.orderId), ...data };
           if (data.idempotencyKey) payments.set(data.idempotencyKey, rec);
+          return Promise.resolve(rec);
+        }),
+        upsert: jest.fn().mockImplementation(({ where, create, update }) => {
+          const orderRec = orders.get(where.orderId);
+          const paymentCore = orderRec?.payment
+            ? { ...orderRec.payment, ...update }
+            : { id: `pay_e2e_${payments.size + 1}`, createdAt: new Date(), ...create };
+          const rec = { ...paymentCore, order: orderRec };
+          if (orderRec) {
+            orderRec.payment = paymentCore;
+          }
+          if (paymentCore.idempotencyKey) payments.set(paymentCore.idempotencyKey, rec);
           return Promise.resolve(rec);
         }),
       },
@@ -237,6 +270,7 @@ describe('BrewLite E2E Checkout, Cancel & Concurrency Flow (E2E-T01)', () => {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
+        Authorization: `Bearer ${jwtToken}`,
         'Idempotency-Key': testIdempotencyKey,
       },
       body: JSON.stringify({
@@ -255,6 +289,7 @@ describe('BrewLite E2E Checkout, Cancel & Concurrency Flow (E2E-T01)', () => {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
+        Authorization: `Bearer ${jwtToken}`,
         'Idempotency-Key': testIdempotencyKey,
       },
       body: JSON.stringify({

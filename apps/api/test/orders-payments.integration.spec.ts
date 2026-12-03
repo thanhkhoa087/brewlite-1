@@ -15,6 +15,22 @@ describe('BrewLite API Integration Tests (Price Security, BOM, Concurrency, Canc
   const users = new Map<string, any>();
   const products = new Map<string, any>();
   const ingredients = new Map<string, any>();
+  const promotions = new Map<string, any>([
+    [
+      'SGUFREE',
+      {
+        id: 'promo-sgufree',
+        code: 'SGUFREE',
+        discountType: 'FIXED_AMOUNT',
+        discountValue: 15000,
+        minOrderAmount: 0,
+        maxDiscountAmount: 15000,
+        validFrom: new Date('2024-01-01T00:00:00.000Z'),
+        validTo: new Date('2030-12-31T23:59:59.000Z'),
+        isActive: true,
+      },
+    ],
+  ]);
   const orders = new Map<string, any>();
   const payments = new Map<string, any>();
 
@@ -91,6 +107,11 @@ describe('BrewLite API Integration Tests (Price Security, BOM, Concurrency, Canc
           });
         }),
       },
+      promotion: {
+        findUnique: jest.fn().mockImplementation(({ where }) =>
+          Promise.resolve(where?.code ? promotions.get(where.code) || null : null),
+        ),
+      },
       order: {
         create: jest.fn().mockImplementation(({ data }) => {
           const id = `ord_${orders.size + 1}`;
@@ -133,14 +154,41 @@ describe('BrewLite API Integration Tests (Price Security, BOM, Concurrency, Canc
           Promise.resolve(where?.idempotencyKey ? payments.get(where.idempotencyKey) || null : null),
         ),
         create: jest.fn().mockImplementation(({ data }) => {
-          const rec = {
+          const orderRec = orders.get(data.orderId);
+          const paymentCore = {
             id: `pay_${payments.size + 1}`,
             createdAt: new Date(),
-            order: orders.get(data.orderId),
             ...data,
           };
+          const rec = {
+            ...paymentCore,
+            order: orderRec,
+          };
+          if (orderRec) {
+            orderRec.payment = paymentCore;
+          }
           if (data.idempotencyKey) payments.set(data.idempotencyKey, rec);
           return Promise.resolve(rec);
+        }),
+        upsert: jest.fn().mockImplementation(({ where, create, update }) => {
+          const orderRec = orders.get(where.orderId);
+          const paymentCore = orderRec?.payment
+            ? { ...orderRec.payment, ...update }
+            : { id: `pay_${payments.size + 1}`, createdAt: new Date(), ...create };
+          const rec = { ...paymentCore, order: orderRec };
+          if (orderRec) {
+            orderRec.payment = paymentCore;
+          }
+          if (paymentCore.idempotencyKey) payments.set(paymentCore.idempotencyKey, rec);
+          return Promise.resolve(rec);
+        }),
+        updateMany: jest.fn().mockImplementation(({ where, data }) => {
+          const orderRec = orders.get(where.orderId);
+          if (orderRec?.payment && (!where.status || orderRec.payment.status === where.status)) {
+            Object.assign(orderRec.payment, data);
+            return Promise.resolve({ count: 1 });
+          }
+          return Promise.resolve({ count: 0 });
         }),
       },
     };
@@ -221,8 +269,20 @@ describe('BrewLite API Integration Tests (Price Security, BOM, Concurrency, Canc
     expect(res.body.subTotal).toBe(70000); // 35,000 * 2 (server price!)
     expect(res.body.discountAmount).toBe(15000);
     expect(res.body.totalAmount).toBe(55000);
+    expect(res.body.promotionId).toBe('promo-sgufree');
     expect(ingredients.get('ing-coffee').stockQuantity).toBe(beforeCoffee - 20);
     createdOrderId = res.body.id;
+
+    // Security: GET /api/orders/:id requires JWT and blocks non-owner customer
+    await request(app.getHttpServer()).get(`/api/orders/${createdOrderId}`).expect(401);
+    await request(app.getHttpServer())
+      .get(`/api/orders/${createdOrderId}`)
+      .set('Authorization', `Bearer ${tokenUserB}`)
+      .expect(403);
+    await request(app.getHttpServer())
+      .get(`/api/orders/${createdOrderId}`)
+      .set('Authorization', `Bearer ${tokenUserA}`)
+      .expect(200);
   });
 
   it('CANCEL (PENDING -> CANCELLED): PATCH /api/orders/:id/cancel cancels order & restores ingredients', async () => {
@@ -245,14 +305,29 @@ describe('BrewLite API Integration Tests (Price Security, BOM, Concurrency, Canc
     // Paying a cancelled order must be rejected
     await request(app.getHttpServer())
       .post('/api/payments/process')
+      .set('Authorization', `Bearer ${tokenUserA}`)
       .send({ orderId: orderToCancel.body.id, method: 'MOMO', amount: 58000 })
       .expect(400);
   });
 
-  it('FR-06 / INT-T02 & INT-T03: POST /api/payments/process pays once and replays on same Idempotency-Key', async () => {
+  it('FR-06 / INT-T02 & INT-T03: POST /api/payments/process enforces JWT/ownership, pays once and replays on same Idempotency-Key', async () => {
     const idemKey = 'idem-integration-uuid-001';
+
+    // Without JWT -> 401; other customer -> 403
+    await request(app.getHttpServer())
+      .post('/api/payments/process')
+      .send({ orderId: createdOrderId, method: 'MOMO', amount: 55000 })
+      .expect(401);
+
+    await request(app.getHttpServer())
+      .post('/api/payments/process')
+      .set('Authorization', `Bearer ${tokenUserB}`)
+      .send({ orderId: createdOrderId, method: 'MOMO', amount: 55000 })
+      .expect(403);
+
     const first = await request(app.getHttpServer())
       .post('/api/payments/process')
+      .set('Authorization', `Bearer ${tokenUserA}`)
       .set('Idempotency-Key', idemKey)
       .send({ orderId: createdOrderId, method: 'MOMO', amount: 1 }) // tampered amount also ignored!
       .expect(200);
@@ -262,6 +337,7 @@ describe('BrewLite API Integration Tests (Price Security, BOM, Concurrency, Canc
 
     const replay = await request(app.getHttpServer())
       .post('/api/payments/process')
+      .set('Authorization', `Bearer ${tokenUserA}`)
       .set('Idempotency-Key', idemKey)
       .send({ orderId: createdOrderId, method: 'MOMO', amount: 55000 })
       .expect(200);
@@ -332,11 +408,85 @@ describe('BrewLite API Integration Tests (Price Security, BOM, Concurrency, Canc
       .expect(200);
     expect(prepRes.body.status).toBe('PREPARING');
 
+    // Customer cannot cancel once order is PREPARING
+    await request(app.getHttpServer())
+      .patch(`/api/orders/${createdOrderId}/cancel`)
+      .set('Authorization', `Bearer ${tokenUserA}`)
+      .expect(400);
+
     const doneRes = await request(app.getHttpServer())
       .patch(`/api/orders/${createdOrderId}/status`)
       .set('Authorization', `Bearer ${baristaToken}`)
       .send({ status: 'COMPLETED' })
       .expect(200);
     expect(doneRes.body.status).toBe('COMPLETED');
+
+    // Payment failed (INSUFFICIENT_FUNDS) keeps order PENDING & allows retry on same order -> PAID
+    ingredients.get('ing-coffee').stockQuantity = 100;
+    const retryOrder = await request(app.getHttpServer())
+      .post('/api/orders')
+      .set('Authorization', `Bearer ${tokenUserA}`)
+      .send({ items: [{ productId: 'prod-001', quantity: 1, size: 'S' }] })
+      .expect(201);
+
+    await request(app.getHttpServer())
+      .post('/api/payments/process')
+      .set('Authorization', `Bearer ${tokenUserA}`)
+      .set('Idempotency-Key', 'idem-fail-int-1')
+      .send({
+        orderId: retryOrder.body.id,
+        method: 'CREDIT_CARD',
+        amount: 29000,
+        simulateScenario: 'INSUFFICIENT_FUNDS',
+      })
+      .expect(400);
+
+    const afterFail = await request(app.getHttpServer())
+      .get(`/api/orders/${retryOrder.body.id}`)
+      .set('Authorization', `Bearer ${tokenUserA}`)
+      .expect(200);
+    expect(afterFail.body.status).toBe('PENDING');
+    expect(afterFail.body.payment.status).toBe('FAILED');
+
+    const retryPaid = await request(app.getHttpServer())
+      .post('/api/payments/process')
+      .set('Authorization', `Bearer ${tokenUserA}`)
+      .set('Idempotency-Key', 'idem-retry-int-2')
+      .send({
+        orderId: retryOrder.body.id,
+        method: 'MOMO',
+        amount: 29000,
+      })
+      .expect(200);
+    expect(retryPaid.body.status).toBe('PAID');
+
+    // Customer CAN cancel a PAID order -> CANCELLED, REFUNDED, BOM restored, removed from PAID queue
+    ingredients.get('ing-coffee').stockQuantity = 100;
+    const paidOrder = await request(app.getHttpServer())
+      .post('/api/orders')
+      .set('Authorization', `Bearer ${tokenUserA}`)
+      .send({ items: [{ productId: 'prod-001', quantity: 2, size: 'S' }] })
+      .expect(201);
+
+    await request(app.getHttpServer())
+      .post('/api/payments/process')
+      .set('Authorization', `Bearer ${tokenUserA}`)
+      .send({ orderId: paidOrder.body.id, method: 'MOMO', amount: 58000 })
+      .expect(200);
+
+    const cancelPaidRes = await request(app.getHttpServer())
+      .patch(`/api/orders/${paidOrder.body.id}/cancel`)
+      .set('Authorization', `Bearer ${tokenUserA}`)
+      .expect(200);
+
+    expect(cancelPaidRes.body.order.status).toBe('CANCELLED');
+    expect(cancelPaidRes.body.order.payment.status).toBe('REFUNDED');
+    expect(ingredients.get('ing-coffee').stockQuantity).toBe(100);
+
+    const kdsPaid = await request(app.getHttpServer())
+      .get('/api/orders?status=PAID')
+      .set('Authorization', `Bearer ${baristaToken}`)
+      .expect(200);
+    expect(kdsPaid.body.some((o: any) => o.id === paidOrder.body.id)).toBe(false);
   });
 });

@@ -8,6 +8,7 @@ import { formatVnd } from '../utils/pricing.mjs';
 interface OrderTrackerProps {
   order: any;
   onClose: () => void;
+  onOrderCancelled?: () => void;
 }
 
 const STEPS = [
@@ -24,14 +25,19 @@ const STATUS_TO_STEP: Record<string, number> = {
   COMPLETED: 3,
 };
 
-export function OrderTracker({ order, onClose }: OrderTrackerProps) {
+export function OrderTracker({ order, onClose, onOrderCancelled }: OrderTrackerProps) {
   const [liveOrder, setLiveOrder] = useState<any>(order);
   const [refreshing, setRefreshing] = useState(false);
+  const [isCancelling, setIsCancelling] = useState(false);
+  const [showCancelConfirm, setShowCancelConfirm] = useState(false);
+  const [cancelError, setCancelError] = useState<string | null>(null);
+  const [cancelMessage, setCancelMessage] = useState<string | null>(null);
 
   const orderId = liveOrder?.id;
   const currentStatus = liveOrder?.status || 'PENDING';
   const isCancelled = currentStatus === 'CANCELLED';
   const isTerminal = currentStatus === 'COMPLETED' || currentStatus === 'CANCELLED';
+  const canCustomerCancel = currentStatus === 'PENDING' || currentStatus === 'PAID';
   const currentStep = STATUS_TO_STEP[currentStatus] ?? 0;
 
   async function fetchLatestOrder(showSpinner = false) {
@@ -61,6 +67,9 @@ export function OrderTracker({ order, onClose }: OrderTrackerProps) {
   // Đồng bộ khi người dùng chọn xem một đơn khác
   useEffect(() => {
     setLiveOrder(order);
+    setShowCancelConfirm(false);
+    setCancelError(null);
+    setCancelMessage(null);
   }, [order]);
 
   // Khóa cuộn trang nền khi popup đang mở
@@ -91,6 +100,53 @@ export function OrderTracker({ order, onClose }: OrderTrackerProps) {
 
   if (!liveOrder) return null;
 
+  const executeCancel = async () => {
+    if (!orderId || isCancelling) {
+      return;
+    }
+
+    const wasPaid = currentStatus === 'PAID';
+    setIsCancelling(true);
+    setCancelError(null);
+    try {
+      const res = await api.cancelOrder(orderId);
+      setShowCancelConfirm(false);
+      if (res?.order) {
+        setLiveOrder((prev: any) => ({
+          ...prev,
+          ...res.order,
+          items: res.order.items?.length ? res.order.items : prev?.items,
+        }));
+      } else {
+        setLiveOrder((prev: any) => ({ ...prev, status: 'CANCELLED' }));
+      }
+      if (wasPaid) {
+        setCancelMessage(
+          'Đã hủy đơn hàng. Tiền sẽ được hoàn lại về ví/tài khoản của bạn.',
+        );
+      } else {
+        setCancelMessage('Đã hủy đơn hàng. Bạn có thể chọn lại món trong giỏ.');
+      }
+      if (onOrderCancelled) {
+        onOrderCancelled();
+      }
+    } catch (err: any) {
+      setCancelError(err.message || 'Không thể hủy đơn hàng');
+    } finally {
+      setIsCancelling(false);
+    }
+  };
+
+  const handleCancelClick = () => {
+    if (currentStatus === 'PAID') {
+      setShowCancelConfirm(true);
+      return;
+    }
+    executeCancel();
+  };
+
+  const isRefunded = liveOrder.payment?.status === 'REFUNDED';
+
   return (
     <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
       <div className="bg-white w-full max-w-md rounded-3xl shadow-2xl overflow-hidden animate-in zoom-in-95 duration-150">
@@ -102,7 +158,7 @@ export function OrderTracker({ order, onClose }: OrderTrackerProps) {
         >
           <div>
             <span className="text-[10px] uppercase font-bold tracking-widest text-amber-200">
-              {isCancelled ? 'Đơn hàng đã hủy' : 'Theo dõi đơn hàng thời gian thực'}
+              {isCancelled ? 'Đơn hàng đã hủy' : 'Theo dõi đơn hàng'}
             </span>
             <h3 className="font-bold text-lg mt-0.5">Mã đơn: #{liveOrder.orderCode || 'BWL-LIVE'}</h3>
             {liveOrder.payment?.transactionCode && (
@@ -135,9 +191,12 @@ export function OrderTracker({ order, onClose }: OrderTrackerProps) {
           {isCancelled ? (
             <div className="p-4 bg-red-50 rounded-2xl border border-red-200 text-center space-y-1.5">
               <XCircle className="w-8 h-8 text-red-600 mx-auto" />
-              <p className="text-xs font-bold text-red-800">Đơn hàng này đã bị hủy</p>
+              <p className="text-xs font-bold text-red-800">Đơn hàng đã được hủy</p>
               <p className="text-[11px] text-red-700">
-                Định lượng nguyên liệu đã được hoàn lại kho. Vui lòng đặt đơn mới nếu cần.
+                {cancelMessage ||
+                  (isRefunded
+                    ? 'Tiền sẽ được hoàn lại về ví/tài khoản của bạn.'
+                    : 'Đơn hàng này đã bị hủy. Bạn có thể đặt lại đơn mới bất cứ lúc nào.')}
               </p>
             </div>
           ) : (
@@ -186,14 +245,14 @@ export function OrderTracker({ order, onClose }: OrderTrackerProps) {
               {/* Current Status Message */}
               <div className="mt-6 p-3 bg-amber-50 rounded-2xl border border-amber-200/70 text-center space-y-1">
                 <p className="text-xs font-semibold text-amber-900">
-                  {currentStep === 0 && 'Đơn hàng đã tạo và đang chờ hoàn tất thanh toán.'}
-                  {currentStep === 1 && 'Đã thanh toán! Đơn đang chờ Barista xác nhận pha chế.'}
-                  {currentStep === 2 && 'Barista đang chuẩn bị nguyên liệu và pha chế đồ uống...'}
-                  {currentStep === 3 && 'Đồ uống đã pha chế xong! Mời bạn tới quầy nhận món.'}
+                  {currentStep === 0 && 'Đơn hàng đã được tạo. Vui lòng hoàn tất thanh toán.'}
+                  {currentStep === 1 && 'Đã thanh toán! Quán đang tiếp nhận đơn của bạn.'}
+                  {currentStep === 2 && 'Quán đang pha chế đồ uống cho bạn...'}
+                  {currentStep === 3 && 'Đồ uống đã sẵn sàng! Mời bạn đến quầy nhận món nhé.'}
                 </p>
                 {!isTerminal && (
                   <p className="text-[10px] text-amber-700/80">
-                    Tự động đồng bộ trạng thái thật từ quầy Barista mỗi 3 giây
+                    Trạng thái đơn hàng được cập nhật tự động
                   </p>
                 )}
               </div>
@@ -210,7 +269,7 @@ export function OrderTracker({ order, onClose }: OrderTrackerProps) {
             <div key={i} className="flex justify-between py-1 border-b border-stone-100 gap-2">
               <div className="text-stone-700">
                 <span>
-                  {item.quantity}x {item.product?.name || item.name || 'Đồ uống tùy biến'} ({item.size})
+                  {item.quantity}x {item.product?.name || item.name || 'Đồ uống'} ({item.size})
                 </span>
                 {Array.isArray(item.toppings) && item.toppings.length > 0 && (
                   <p className="text-[10px] text-stone-400">
@@ -231,12 +290,55 @@ export function OrderTracker({ order, onClose }: OrderTrackerProps) {
         </div>
 
         {/* Footer */}
-        <div className="p-4 bg-stone-50 border-t border-stone-100">
+        <div className="p-4 bg-stone-50 border-t border-stone-100 space-y-2.5">
+          {cancelError && (
+            <div className="p-2.5 bg-red-50 border border-red-200 rounded-xl text-[11px] text-red-700 font-medium">
+              {cancelError}
+            </div>
+          )}
+
+          {canCustomerCancel && showCancelConfirm && (
+            <div className="p-3 bg-amber-50 border border-amber-300 rounded-xl space-y-2">
+              <p className="text-xs font-semibold text-amber-950">
+                Đơn đã thanh toán nhưng chưa pha chế. Bạn có chắc muốn hủy đơn và hoàn tiền không?
+              </p>
+              <div className="flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  disabled={isCancelling}
+                  onClick={() => setShowCancelConfirm(false)}
+                  className="px-3 py-1.5 bg-white border border-stone-200 text-stone-700 rounded-lg text-[11px] font-semibold hover:bg-stone-100"
+                >
+                  Không, giữ đơn
+                </button>
+                <button
+                  type="button"
+                  disabled={isCancelling}
+                  onClick={executeCancel}
+                  className="px-3 py-1.5 bg-red-600 text-white rounded-lg text-[11px] font-bold hover:bg-red-700 disabled:opacity-50"
+                >
+                  {isCancelling ? 'Đang hoàn tiền...' : 'Xác nhận hủy & hoàn tiền'}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {canCustomerCancel && !showCancelConfirm && (
+            <button
+              type="button"
+              disabled={isCancelling}
+              onClick={handleCancelClick}
+              className="w-full bg-red-50 text-red-700 border border-red-200 font-bold py-2.5 rounded-xl text-xs hover:bg-red-100 disabled:opacity-50"
+            >
+              {isCancelling ? 'Đang hủy đơn...' : 'Hủy đơn'}
+            </button>
+          )}
+
           <button
             onClick={onClose}
             className="w-full bg-stone-900 text-white font-semibold py-3 rounded-xl text-xs hover:bg-black"
           >
-            Đóng & Quay lại Thực đơn
+            Quay lại thực đơn
           </button>
         </div>
       </div>

@@ -1,6 +1,5 @@
 /**
  * Live Concurrency Demo Script (User A & User B đặt đồng thời các ly cuối cùng)
- * Cách chạy khi demo cho giảng viên:
  *   node tests/e2e/concurrency-demo.js [API_BASE_URL]
  * Mặc định: http://localhost:5000/api
  */

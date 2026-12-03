@@ -1,7 +1,7 @@
 name: brewlite-ass2
 
 services:
-  # 1. PostgreSQL Database Service (Riêng biệt cho Assignment 2)
+  # 1. PostgreSQL Database Service
   postgres:
     image: postgres:16-alpine
     container_name: brewlite-ass2-postgres
@@ -11,7 +11,6 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-brewlite_password}
       POSTGRES_DB: ${POSTGRES_DB:-brewlite_ass2_db}
     ports:
-      # Map 5433 ở máy host vào 5432 container -> Không bị đụng cổng 5432 của Assignment 1!
       - "5433:5432"
     volumes:
       - brewlite_ass2_pgdata:/var/lib/postgresql/data
@@ -23,7 +22,7 @@ services:
     networks:
       - brewlite-ass2-net
 
-  # 2. NestJS Backend API Service (Assignment 2)
+  # 2. NestJS Backend API Service
   api:
     build:
       context: .
@@ -48,7 +47,7 @@ services:
     networks:
       - brewlite-ass2-net
 
-  # 3. Next.js Mobile-first PWA Web Frontend (Assignment 2)
+  # 3. Next.js Mobile-first PWA Web Frontend
   web:
     build:
       context: .

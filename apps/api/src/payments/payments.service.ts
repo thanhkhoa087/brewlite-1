@@ -1,7 +1,14 @@
-import { Injectable, BadRequestException, NotFoundException } from '@nestjs/common';
+import {
+  Injectable,
+  BadRequestException,
+  NotFoundException,
+  ForbiddenException,
+} from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { OrdersService } from '../orders/orders.service';
 import { ProcessPaymentDto } from './dto/process-payment.dto';
+
+const STAFF_ROLES = ['BARISTA', 'MANAGER', 'ADMIN'];
 
 export interface PaymentResult {
   success: boolean;
@@ -23,17 +30,28 @@ export class PaymentsService {
     private readonly ordersService: OrdersService,
   ) {}
 
-  async processPayment(dto: ProcessPaymentDto, idempotencyKey?: string): Promise<PaymentResult> {
+  async processPayment(
+    dto: ProcessPaymentDto,
+    idempotencyKey?: string,
+    requesterUserId?: string,
+    requesterRole?: string,
+  ): Promise<PaymentResult> {
+    const isStaff = STAFF_ROLES.includes(requesterRole || '');
+
     // Bước 1: Kiểm tra Idempotency-Key để chống trừ tiền 2 lần
-    const replay = await this.findIdempotentReplay(idempotencyKey);
+    const replay = await this.findIdempotentReplay(idempotencyKey, requesterUserId, isStaff);
     if (replay) {
       return replay;
     }
 
-    // Bước 2: Lấy đơn hàng và kiểm tra trạng thái hợp lệ
+    // Bước 2: Lấy đơn hàng, kiểm tra quyền sở hữu và trạng thái hợp lệ
     const order = await this.ordersService.findOne(dto.orderId);
     if (!order) {
       throw new NotFoundException(`Không tìm thấy đơn hàng ${dto.orderId}`);
+    }
+
+    if (requesterUserId && !isStaff && order.userId !== requesterUserId) {
+      throw new ForbiddenException('Bạn không có quyền thanh toán đơn hàng của người dùng khác');
     }
 
     if (order.status === 'CANCELLED') {
@@ -68,7 +86,11 @@ export class PaymentsService {
     return this.completePayment(order, dto, chargeAmount, idempotencyKey);
   }
 
-  private async findIdempotentReplay(idempotencyKey?: string) {
+  private async findIdempotentReplay(
+    idempotencyKey?: string,
+    requesterUserId?: string,
+    isStaff = false,
+  ) {
     if (!idempotencyKey) {
       return null;
     }
@@ -80,6 +102,15 @@ export class PaymentsService {
 
     if (!existingPayment || existingPayment.status !== 'COMPLETED') {
       return null;
+    }
+
+    if (
+      requesterUserId &&
+      !isStaff &&
+      existingPayment.order?.userId &&
+      existingPayment.order.userId !== requesterUserId
+    ) {
+      throw new ForbiddenException('Bạn không có quyền truy cập giao dịch của người dùng khác');
     }
 
     const paidAtIso = existingPayment.paidAt
@@ -101,20 +132,36 @@ export class PaymentsService {
   }
 
   private async handleInsufficientFunds(order: any, dto: ProcessPaymentDto, chargeAmount: number) {
-    await this.ordersService.updateStatus(order.id, 'CANCELLED');
-    if (this.ordersService.restoreStock) {
-      await this.ordersService.restoreStock(order.id);
-    }
+    const transactionCode = `TX-FAIL-${Date.now()}`;
 
-    await this.prisma.payment.create({
-      data: {
-        orderId: order.id,
+    await this.prisma.$transaction(async (tx) => {
+      const currentOrder = await tx.order.findUnique({
+        where: { id: order.id },
+      });
+
+      if (!currentOrder || currentOrder.status !== 'PENDING') {
+        throw new BadRequestException('Đơn hàng không còn ở trạng thái chờ thanh toán');
+      }
+
+      // Giữ nguyên đơn ở trạng thái PENDING (không hủy, không hoàn kho ngay)
+      // Chỉ ghi nhận Payment là FAILED để khách có thể thử thanh toán lại trên cùng đơn hàng
+      const failedPaymentData = {
         amount: chargeAmount,
         method: dto.method as any,
-        status: 'FAILED',
-        transactionCode: `TX-FAIL-${Date.now()}`,
+        status: 'FAILED' as const,
+        transactionCode,
         idempotencyKey: null,
-      },
+        paidAt: null,
+      };
+
+      await tx.payment.upsert({
+        where: { orderId: order.id },
+        create: {
+          orderId: order.id,
+          ...failedPaymentData,
+        },
+        update: failedPaymentData,
+      });
     });
 
     throw new BadRequestException('Số dư tài khoản không đủ để thanh toán');
@@ -129,18 +176,33 @@ export class PaymentsService {
     const transactionCode = `TX-${dto.method}-${Date.now()}`;
     const paidAt = new Date();
 
-    await this.ordersService.updateStatus(order.id, 'PAID');
+    await this.prisma.$transaction(async (tx) => {
+      const updated = await tx.order.updateMany({
+        where: { id: order.id, status: 'PENDING' },
+        data: { status: 'PAID' },
+      });
 
-    await this.prisma.payment.create({
-      data: {
-        orderId: order.id,
+      if (updated.count === 0) {
+        throw new BadRequestException('Đơn hàng không còn ở trạng thái chờ thanh toán');
+      }
+
+      const completedPaymentData = {
         amount: chargeAmount,
         method: dto.method as any,
-        status: 'COMPLETED',
+        status: 'COMPLETED' as const,
         transactionCode,
         idempotencyKey: idempotencyKey || null,
         paidAt,
-      },
+      };
+
+      await tx.payment.upsert({
+        where: { orderId: order.id },
+        create: {
+          orderId: order.id,
+          ...completedPaymentData,
+        },
+        update: completedPaymentData,
+      });
     });
 
     return {

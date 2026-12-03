@@ -125,7 +125,14 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     });
   };
 
-  const clearCart = () => setItems([]);
+  const clearCart = () => {
+    setItems([]);
+    try {
+      localStorage.removeItem('brewlite_promo');
+    } catch {
+      // Bỏ qua nếu trình duyệt chặn localStorage
+    }
+  };
 
   let totalAmount = 0;
   let totalQuantity = 0;

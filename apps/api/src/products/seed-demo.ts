@@ -196,31 +196,12 @@ async function main() {
     }
   }
 
-  // 5. Seed 4 đơn hàng mẫu đủ mọi trạng thái (PENDING, PAID, PREPARING, COMPLETED)
-  console.log('5. Đang nạp 4 đơn hàng mẫu sẵn sàng cho kịch bản demo...');
+  // 5. Seed 3 đơn hàng mẫu (PAID, PREPARING, COMPLETED) — không tạo đơn PENDING để tránh tự hủy sau 15 phút
+  console.log('5. Đang nạp 3 đơn hàng mẫu sẵn sàng cho kịch bản demo...');
   const khach1 = userByEmail.get('khach1@sgu.edu.vn')!;
   const khach2 = userByEmail.get('khach2@sgu.edu.vn')!;
 
   const sampleOrders = [
-    {
-      orderCode: 'BWL-DEMO-001',
-      userId: khach1.id,
-      status: 'PENDING' as const,
-      note: 'Đơn mẫu chờ thanh toán — dùng demo chức năng Hủy đơn hoàn kho ngay trên UI',
-      discountAmount: 0,
-      promotionId: null,
-      items: [
-        {
-          productId: 'prod-001',
-          size: 'M',
-          sweetLevel: 70,
-          iceLevel: 100,
-          toppings: [] as string[],
-          quantity: 2,
-        },
-      ],
-      payment: null,
-    },
     {
       orderCode: 'BWL-DEMO-002',
       userId: khach2.id,
@@ -303,8 +284,8 @@ async function main() {
     },
   ];
 
-  // Xóa trước 4 đơn demo cũ (nếu chạy lại seed:demo mà không dùng --reset) để tránh trùng unique
-  const demoCodes = sampleOrders.map((o) => o.orderCode);
+  // Xóa trước các đơn demo cũ (nếu chạy lại seed:demo mà không dùng --reset) để tránh trùng unique
+  const demoCodes = ['BWL-DEMO-001', ...sampleOrders.map((o) => o.orderCode)];
   const existingDemoOrders = await prisma.order.findMany({
     where: { orderCode: { in: demoCodes } },
     select: { id: true },
@@ -381,7 +362,7 @@ async function main() {
   }
 
   console.log('\n✅ Nạp dữ liệu demo BrewLite hoàn tất!');
-  console.log('   • Khách hàng 1: khach1@sgu.edu.vn / Customer@123 (có sẵn 3 đơn: PENDING, PREPARING, COMPLETED)');
+  console.log('   • Khách hàng 1: khach1@sgu.edu.vn / Customer@123 (có sẵn 2 đơn: PREPARING, COMPLETED)');
   console.log('   • Khách hàng 2: khach2@sgu.edu.vn / Customer@123 (có sẵn 1 đơn: PAID)');
   console.log('   • Barista     : barista@brewlite.vn / Barista@123');
   console.log('   • Quản lý     : manager@brewlite.vn / Manager@123');

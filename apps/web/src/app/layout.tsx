@@ -5,7 +5,7 @@ import { AuthProvider } from '../context/AuthContext';
 
 export const metadata: Metadata = {
   title: 'BrewLite - Đặt món & Cà phê SGU',
-  description: 'Hệ thống gọi món trực tuyến nhanh chóng, tinh gọn cho chuỗi cà phê và trà',
+  description: 'Đặt cà phê và trà sữa trực tuyến nhanh chóng tại BrewLite SGU',
   manifest: '/manifest.json',
 };
 

@@ -6,6 +6,7 @@ import {
   Param,
   Body,
   Query,
+  Headers,
   UseGuards,
   Request,
 } from '@nestjs/common';
@@ -22,8 +23,12 @@ export class OrdersController {
 
   @UseGuards(JwtAuthGuard)
   @Post()
-  async createOrder(@Request() req: any, @Body() dto: CreateOrderDto) {
-    return this.ordersService.create(req.user.userId, dto);
+  async createOrder(
+    @Request() req: any,
+    @Body() dto: CreateOrderDto,
+    @Headers('idempotency-key') idempotencyKey?: string,
+  ) {
+    return this.ordersService.create(req.user.userId, dto, idempotencyKey);
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard)
@@ -55,8 +60,9 @@ export class OrdersController {
     return this.ordersService.cancelOrder(id, req.user.userId, req.user.role);
   }
 
+  @UseGuards(JwtAuthGuard)
   @Get(':id')
-  async getOrderById(@Param('id') id: string) {
-    return this.ordersService.findOne(id);
+  async getOrderById(@Request() req: any, @Param('id') id: string) {
+    return this.ordersService.findOne(id, req.user.userId, req.user.role);
   }
 }

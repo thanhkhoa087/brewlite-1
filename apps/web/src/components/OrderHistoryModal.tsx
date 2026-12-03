@@ -33,6 +33,8 @@ export function OrderHistoryModal({
   const [error, setError] = useState<string | null>(null);
   const [cancellingId, setCancellingId] = useState<string | null>(null);
   const [cancelError, setCancelError] = useState<string | null>(null);
+  const [cancelSuccess, setCancelSuccess] = useState<string | null>(null);
+  const [confirmPaidOrder, setConfirmPaidOrder] = useState<any | null>(null);
 
   useEffect(() => {
     if (!isOpen || !isAuthenticated) return;
@@ -40,13 +42,15 @@ export function OrderHistoryModal({
     setIsLoading(true);
     setError(null);
     setCancelError(null);
+    setCancelSuccess(null);
+    setConfirmPaidOrder(null);
     api
       .getMyOrders(token || undefined)
       .then((data) => {
         if (active) setOrders(Array.isArray(data) ? data : []);
       })
       .catch((err: any) => {
-        if (active) setError(err.message || 'Không thể tải lịch sử đơn hàng');
+        if (active) setError(err.message || 'Không thể tải danh sách đơn hàng. Vui lòng thử lại.');
       })
       .finally(() => {
         if (active) setIsLoading(false);
@@ -58,27 +62,38 @@ export function OrderHistoryModal({
 
   if (!isOpen) return null;
 
-  const handleCancelOrder = async (e: React.MouseEvent, orderId: string) => {
-    e.stopPropagation();
-    if (cancellingId === orderId) {
+  const executeCancelOrder = async (order: any) => {
+    if (cancellingId === order.id) {
       return;
     }
 
-    setCancellingId(orderId);
+    const wasPaid = order.status === 'PAID';
+    setCancellingId(order.id);
     setCancelError(null);
+    setCancelSuccess(null);
     try {
-      await api.cancelOrder(orderId, token || undefined);
+      const res = await api.cancelOrder(order.id, token || undefined);
       setOrders((prev) => {
         const nextOrders = [];
         for (const item of prev) {
-          if (item.id === orderId) {
-            nextOrders.push({ ...item, status: 'CANCELLED' });
+          if (item.id === order.id) {
+            nextOrders.push(res?.order || { ...item, status: 'CANCELLED' });
           } else {
             nextOrders.push(item);
           }
         }
         return nextOrders;
       });
+      setConfirmPaidOrder(null);
+      if (wasPaid) {
+        setCancelSuccess(
+          `Đã hủy đơn #${order.orderCode || order.id}. Tiền sẽ được hoàn lại về ví/tài khoản của bạn.`,
+        );
+      } else {
+        setCancelSuccess(
+          `Đã hủy đơn #${order.orderCode || order.id}. Bạn có thể chọn lại món trong giỏ.`,
+        );
+      }
       if (onOrderCancelled) {
         onOrderCancelled();
       }
@@ -89,13 +104,22 @@ export function OrderHistoryModal({
     }
   };
 
+  const handleCancelClick = (e: React.MouseEvent, order: any) => {
+    e.stopPropagation();
+    if (order.status === 'PAID') {
+      setConfirmPaidOrder(order);
+      return;
+    }
+    executeCancelOrder(order);
+  };
+
   return (
     <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
       <div className="bg-white w-full max-w-md max-h-[85vh] rounded-3xl shadow-2xl overflow-hidden flex flex-col">
         <div className="p-4 border-b border-stone-100 flex items-center justify-between bg-amber-900 text-white">
           <div className="flex items-center space-x-2">
             <Receipt className="w-5 h-5 text-amber-200" />
-            <h3 className="font-bold text-sm">Lịch sử đơn hàng của tôi</h3>
+            <h3 className="font-bold text-sm">Đơn hàng của tôi</h3>
           </div>
           <button
             onClick={onClose}
@@ -124,6 +148,40 @@ export function OrderHistoryModal({
           {!isLoading && cancelError && (
             <div className="p-3 bg-red-50 border border-red-200 rounded-2xl text-xs text-red-700 font-medium">
               {cancelError}
+            </div>
+          )}
+
+          {!isLoading && cancelSuccess && (
+            <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-2xl text-xs text-emerald-800 font-medium">
+              {cancelSuccess}
+            </div>
+          )}
+
+          {!isLoading && confirmPaidOrder && (
+            <div className="p-3.5 bg-amber-50 border border-amber-300 rounded-2xl space-y-2.5">
+              <p className="text-xs font-semibold text-amber-950">
+                Đơn đã thanh toán nhưng chưa pha chế. Bạn có chắc muốn hủy đơn và hoàn tiền không?
+              </p>
+              <div className="flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  disabled={cancellingId === confirmPaidOrder.id}
+                  onClick={() => setConfirmPaidOrder(null)}
+                  className="px-3 py-1.5 bg-white border border-stone-200 text-stone-700 rounded-lg text-[11px] font-semibold hover:bg-stone-100"
+                >
+                  Không, giữ đơn
+                </button>
+                <button
+                  type="button"
+                  disabled={cancellingId === confirmPaidOrder.id}
+                  onClick={() => executeCancelOrder(confirmPaidOrder)}
+                  className="px-3 py-1.5 bg-red-600 text-white rounded-lg text-[11px] font-bold hover:bg-red-700 disabled:opacity-50"
+                >
+                  {cancellingId === confirmPaidOrder.id
+                    ? 'Đang hoàn tiền...'
+                    : 'Xác nhận hủy & hoàn tiền'}
+                </button>
+              </div>
             </div>
           )}
 
@@ -176,12 +234,12 @@ export function OrderHistoryModal({
                     <div className="text-[11px] text-stone-500 flex items-center justify-between pt-1">
                       <span className="flex items-center space-x-1">
                         <CheckCircle className="w-3 h-3 text-emerald-600" />
-                        <span>{order.items.length} món • Bấm để xem tiến độ</span>
+                        <span>{order.items.length} món • Xem chi tiết</span>
                       </span>
-                      {order.status === 'PENDING' && (
+                      {(order.status === 'PENDING' || order.status === 'PAID') && (
                         <button
                           disabled={cancellingId === order.id}
-                          onClick={(e) => handleCancelOrder(e, order.id)}
+                          onClick={(e) => handleCancelClick(e, order)}
                           className="px-2.5 py-1 bg-red-50 text-red-700 border border-red-200 rounded-lg text-[10px] font-bold hover:bg-red-100 transition-colors disabled:opacity-50"
                         >
                           {cancellingId === order.id ? 'Đang hủy...' : 'Hủy đơn'}

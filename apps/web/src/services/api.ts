@@ -61,7 +61,7 @@ async function request(
   needAuth = false,
   token?: string,
   extraHeaders?: Record<string, string>,
-  fallbackError = 'Không thể kết nối đến máy chủ',
+  fallbackError = 'Không thể kết nối đến hệ thống. Vui lòng thử lại.',
 ): Promise<any> {
   const headers: Record<string, string> = {};
 
@@ -102,7 +102,7 @@ export const api = {
     if (category && category !== 'Tất cả') {
       path = `/products?category=${encodeURIComponent(category)}`;
     }
-    return request(path, 'GET', undefined, false, undefined, undefined, 'Không thể tải danh sách sản phẩm');
+    return request(path, 'GET', undefined, false, undefined, undefined, 'Không thể tải thực đơn. Vui lòng thử lại.');
   },
 
   getProduct(id: string): Promise<Product> {
@@ -113,11 +113,21 @@ export const api = {
     return request('/auth/login', 'POST', { email, password }, false, undefined, undefined, 'Đăng nhập thất bại');
   },
 
-  register(email: string, password: string, fullName: string) {
-    return request('/auth/register', 'POST', { email, password, fullName }, false, undefined, undefined, 'Đăng ký thất bại');
+  register(email: string, password: string, fullName: string, phoneNumber?: string) {
+    const payload: Record<string, string> = { email, password, fullName };
+    if (phoneNumber && phoneNumber.trim() !== '') {
+      payload.phoneNumber = phoneNumber.trim();
+    }
+    return request('/auth/register', 'POST', payload, false, undefined, undefined, 'Đăng ký thất bại');
   },
 
-  createOrder(items: CartItem[], token?: string, note?: string, promotionCode?: string) {
+  createOrder(
+    items: CartItem[],
+    token?: string,
+    note?: string,
+    promotionCode?: string,
+    idempotencyKey?: string,
+  ) {
     const formattedItems = [];
     for (const item of items) {
       formattedItems.push({
@@ -136,21 +146,32 @@ export const api = {
       note,
       promotionCode,
     };
-    return request('/orders', 'POST', payload, true, token, undefined, 'Không thể tạo đơn hàng');
+    const extraHeaders = idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : undefined;
+    return request('/orders', 'POST', payload, true, token, extraHeaders, 'Không thể tạo đơn hàng');
   },
 
   getMyOrders(token?: string) {
-    return request('/orders/my-orders', 'GET', undefined, true, token, undefined, 'Không thể tải lịch sử đơn hàng');
+    return request('/orders/my-orders', 'GET', undefined, true, token, undefined, 'Không thể tải danh sách đơn hàng.');
   },
 
-  processPayment(orderId: string, method: string, amount: number, idempotencyKey: string) {
-    const payload = { orderId, method, amount };
+  processPayment(
+    orderId: string,
+    method: string,
+    amount: number,
+    idempotencyKey: string,
+    simulateScenario?: 'SUCCESS' | 'INSUFFICIENT_FUNDS' | 'GATEWAY_TIMEOUT',
+    token?: string,
+  ) {
+    const payload: Record<string, any> = { orderId, method, amount };
+    if (simulateScenario) {
+      payload.simulateScenario = simulateScenario;
+    }
     const headers = { 'Idempotency-Key': idempotencyKey };
-    return request('/payments/process', 'POST', payload, false, undefined, headers, 'Thanh toán không thành công');
+    return request('/payments/process', 'POST', payload, true, token, headers, 'Thanh toán không thành công');
   },
 
-  getOrder(orderId: string) {
-    return request(`/orders/${orderId}`, 'GET', undefined, false, undefined, undefined, 'Không tìm thấy thông tin đơn hàng');
+  getOrder(orderId: string, token?: string) {
+    return request(`/orders/${orderId}`, 'GET', undefined, true, token, undefined, 'Không tìm thấy thông tin đơn hàng');
   },
 
   cancelOrder(orderId: string, token?: string) {

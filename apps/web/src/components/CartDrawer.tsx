@@ -9,7 +9,7 @@ import { computeCartSummary, formatVnd } from '../utils/pricing.mjs';
 interface CartDrawerProps {
   isOpen: boolean;
   onClose: () => void;
-  onProceedToCheckout: (promoCode?: string) => void;
+  onProceedToCheckout: (promoCode?: string, note?: string) => void;
 }
 
 export function CartDrawer({ isOpen, onClose, onProceedToCheckout }: CartDrawerProps) {
@@ -18,6 +18,44 @@ export function CartDrawer({ isOpen, onClose, onProceedToCheckout }: CartDrawerP
   const [promoInput, setPromoInput] = useState('');
   const [appliedPromo, setAppliedPromo] = useState<string | null>(null);
   const [promoError, setPromoError] = useState('');
+  const [note, setNote] = useState('');
+  const [promoLoaded, setPromoLoaded] = useState(false);
+
+  useEffect(() => {
+    try {
+      const savedPromo = localStorage.getItem('brewlite_promo');
+      if (savedPromo) {
+        setAppliedPromo(savedPromo);
+        setPromoInput(savedPromo);
+      }
+    } catch {
+      // Bỏ qua nếu trình duyệt chặn localStorage
+    } finally {
+      setPromoLoaded(true);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!promoLoaded) {
+      return;
+    }
+    try {
+      if (appliedPromo) {
+        localStorage.setItem('brewlite_promo', appliedPromo);
+      } else {
+        localStorage.removeItem('brewlite_promo');
+      }
+    } catch {
+      // Bỏ qua nếu trình duyệt chặn localStorage
+    }
+  }, [appliedPromo, promoLoaded]);
+
+  useEffect(() => {
+    if (promoLoaded && items.length === 0 && appliedPromo) {
+      setAppliedPromo(null);
+      setPromoInput('');
+    }
+  }, [items.length, promoLoaded, appliedPromo]);
 
   useEffect(() => {
     if (isOpen) {
@@ -42,7 +80,7 @@ export function CartDrawer({ isOpen, onClose, onProceedToCheckout }: CartDrawerP
       setPromoError('');
     } else {
       setAppliedPromo(null);
-      setPromoError('Mã khuyến mãi không hợp lệ (Thử nhập: SGUFREE)');
+      setPromoError('Mã ưu đãi không hợp lệ.');
     }
   };
 
@@ -151,7 +189,7 @@ export function CartDrawer({ isOpen, onClose, onProceedToCheckout }: CartDrawerP
                   <Tag className="w-4 h-4 text-stone-400 absolute left-3 top-2.5" />
                   <input
                     type="text"
-                    placeholder="Mã giảm giá (Thử: SGUFREE)"
+                    placeholder="Nhập mã ưu đãi (VD: SGUFREE)"
                     value={promoInput}
                     onChange={(e) => {
                       setPromoInput(e.target.value);
@@ -201,9 +239,20 @@ export function CartDrawer({ isOpen, onClose, onProceedToCheckout }: CartDrawerP
               </div>
             </div>
 
+            {/* Note for Barista */}
+            <div>
+              <input
+                type="text"
+                placeholder="Ghi chú cho quán (VD: Để riêng đá, mang đi...)"
+                value={note}
+                onChange={(e) => setNote(e.target.value)}
+                className="w-full px-3 py-2 bg-white border border-stone-200 rounded-xl text-xs focus:outline-none focus:border-amber-800"
+              />
+            </div>
+
             {/* Action */}
             <button
-              onClick={() => onProceedToCheckout(appliedPromo || undefined)}
+              onClick={() => onProceedToCheckout(appliedPromo || undefined, note.trim() || undefined)}
               className="w-full bg-amber-800 text-white font-bold py-3.5 px-4 rounded-xl shadow-md hover:bg-amber-900 active:scale-[0.98] transition-all flex items-center justify-center space-x-2 text-xs"
             >
               <span>{isAuthenticated ? 'Tiến hành đặt hàng' : 'Đăng nhập để đặt hàng'}</span>

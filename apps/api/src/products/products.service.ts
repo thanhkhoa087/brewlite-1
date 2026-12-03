@@ -108,7 +108,7 @@ export class ProductsService {
 
   async findAll(category?: string) {
     try {
-      const whereClause = category ? { category, isAvailable: true } : { isAvailable: true };
+      const whereClause = category ? { category } : {};
       const products = await this.prisma.product.findMany({
         where: whereClause,
         include: {
@@ -118,17 +118,14 @@ export class ProductsService {
         },
         orderBy: { createdAt: 'desc' },
       });
-      if (products.length > 0) {
-        return products.map((p) => this.enrichWithIngredientStock(p));
-      }
+      return products.map((p) => this.enrichWithIngredientStock(p));
     } catch {
-      // Fallback in-memory dataset when DB connection is pending or in isolated tests
+      // Chỉ fallback dữ liệu mẫu khi thực sự có lỗi kết nối DB
+      const list = category
+        ? INITIAL_PRODUCTS.filter((p) => p.category === category)
+        : INITIAL_PRODUCTS;
+      return list.map((p) => this.getFallbackProductWithRecipe(p));
     }
-
-    const list = category
-      ? INITIAL_PRODUCTS.filter((p) => p.category === category)
-      : INITIAL_PRODUCTS;
-    return list.map((p) => this.getFallbackProductWithRecipe(p));
   }
 
   async findOne(id: string) {

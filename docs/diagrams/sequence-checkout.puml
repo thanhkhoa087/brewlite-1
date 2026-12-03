@@ -1,102 +1,107 @@
 @startuml sequence-checkout
 autonumber
-skinparam BoxPadding 10
-skinparam ParticipantPadding 10
+skinparam backgroundColor #FFFFFF
+skinparam shadowing false
+skinparam roundcorner 10
+skinparam ParticipantPadding 24
+skinparam BoxPadding 14
+skinparam SequenceMessageAlign center
+skinparam DefaultFontName "Segoe UI"
+skinparam DefaultFontSize 12
+skinparam ArrowThickness 1.4
+skinparam SequenceGroupBorderThickness 1.2
+skinparam SequenceGroupBodyBackgroundColor #FAFAFA
 
-actor "Customer\n(Người dùng)" as Customer
-box "Frontend (PWA)" #E3F2FD
-participant "Next.js UI\n(apps/web)" as UI
+title SƠ ĐỒ TRÌNH TỰ (SEQUENCE DIAGRAM) — LUỒNG ĐẶT MÓN & THANH TOÁN BREWLITE
+
+actor "Customer\n(Khách hàng)" as Customer
+
+box "Frontend (PWA)" #EFF6FF
+  participant "Next.js UI\n(apps/web)" as UI
 end box
 
-box "Backend (Core Service)" #E8F5E9
-participant "NestJS API\n(apps/api)" as API
+box "Backend Core (NestJS)" #F0FDF4
+  participant "NestJS API\n(Orders & Payments)" as API
 end box
 
-box "Storage & Gateway" #FFF3E0
-database "Database\n(PostgreSQL)" as DB
-participant "Payment Service\n(Mock Gateway)" as Payment
+box "Database (ACID)" #FFFBEB
+  database "PostgreSQL\n(Prisma ORM)" as DB
 end box
 
-== 1. Xác thực & Khởi tạo Đơn hàng ==
-Customer -> UI: Bấm "Tiến hành đặt hàng"
+== 1. Mở Thanh toán & Tạo đơn PENDING (Giữ kho BOM) ==
+
+Customer -> UI : Chọn món, bấm "Tiến hành đặt hàng"
 activate UI
-UI -> API: POST /api/orders (Bearer JWT, items, note)
+UI -> API : POST /api/orders\n(Bearer JWT, items, promoCode, note)
 activate API
 
-API -> API: Kiểm tra JWT Token & Validate DTO
-alt JWT không hợp lệ hoặc hết hạn
-    API --> UI: 401 Unauthorized
-    UI --> Customer: Yêu cầu đăng nhập lại
-else JWT hợp lệ
-    API -> DB: BEGIN TRANSACTION
-    activate DB
-    API -> DB: SELECT stock FROM products WHERE id IN (...) FOR UPDATE
-    DB --> API: Trả về số lượng tồn kho
+API -> API : Kiểm tra JwtAuthGuard & CreateOrderDto
 
-    alt Tồn kho không đủ (Out of Stock)
-        API -> DB: ROLLBACK
-        API --> UI: 409 Conflict ("Sản phẩm đã hết hàng")
-        UI --> Customer: Thông báo hết hàng, vui lòng chọn lại
-    else Tồn kho hợp lệ (Trừ tồn kho ngay trong Transaction)
-        API -> API: Tính toán tổng tiền chính xác
-        API -> DB: UPDATE products SET stock = stock - quantity WHERE id IN (...)
-        API -> DB: INSERT INTO orders (user_id, total_amount, status='PENDING')
-        API -> DB: INSERT INTO order_items (...)
-        API -> DB: COMMIT
-        deactivate DB
-        API --> UI: 201 Created { orderId: "ord_101", amount: 65000, status: "PENDING" }
-    end
+alt JWT hết hạn / không hợp lệ
+  API --> UI : 401 Unauthorized
+  UI --> Customer : Chuyển sang /login?checkout=1
+else JWT hợp lệ — Chạy Transaction ACID
+  API -> DB : BEGIN TX: Đọc giá gốc & công thức BOM\n(tính lại giá Server chống sửa giá)
+  activate DB
+  API -> DB : UPDATE ingredients SET stock = stock - needed\nWHERE id = ? AND stock >= needed (đã sort ID)
+
+  alt Thiếu nguyên liệu (updated.count == 0)
+    DB --> API : ROLLBACK
+    API --> UI : 409 Conflict ("Nguyên liệu không đủ")
+    UI --> Customer : Báo lỗi thiếu hàng, giữ nguyên giỏ
+  else Đủ nguyên liệu
+    API -> DB : INSERT Order (status = 'PENDING') & OrderItems -> COMMIT
+    deactivate DB
+    API --> UI : 201 Created { id, orderCode, totalAmount, status: 'PENDING' }
+    UI --> Customer : Hiện đơn Chờ thanh toán + nút "Hủy đơn này"
+  end
 end
 deactivate API
 
-== 2. Xử lý Thanh toán & Kiểm soát Idempotency ==
-Customer -> UI: Chọn thanh toán Ví MoMo & bấm "Thanh toán ngay"
-UI -> UI: Sinh Idempotency-Key (UUIDv4)
-UI -> API: POST /api/payments/process\nHeader: Idempotency-Key: "idem_abc123"\nBody: { orderId: "ord_101", method: "MOMO", amount: 65000 }
+== 2. Xử lý Thanh toán (Idempotency) hoặc Hủy đơn chờ ==
+
+opt Khách đổi ý bấm "Hủy đơn này" trước khi thanh toán
+  Customer -> UI : Bấm "Hủy đơn này"
+  UI -> API : PATCH /api/orders/:id/cancel (Bearer JWT)
+  API -> DB : UPDATE Order = 'CANCELLED' & hoàn nguyên liệu BOM
+  API --> UI : 200 OK (Đã hủy & hoàn kho)
+  UI --> Customer : Đóng Checkout, giữ nguyên giỏ hàng
+end
+
+Customer -> UI : Chọn MoMo / Thẻ ATM & bấm "Thanh toán"
+UI -> API : POST /api/payments/process\nHeader: Idempotency-Key | Body: { orderId, method, simulateScenario? }
 activate API
 
-API -> DB: SELECT * FROM payments WHERE idempotency_key = 'idem_abc123'
+API -> DB : SELECT Payment WHERE idempotencyKey = ?
 activate DB
-DB --> API: Trả về kết quả kiểm tra
+DB --> API : Kết quả kiểm tra khóa
 deactivate DB
 
-alt Nhánh 1: Idempotency Key Đã Tồn Tại (Client Retry do mạng chậm)
-    API --> UI: 200 OK (Trả về kết quả giao dịch đã lưu trước đó - Tránh trừ tiền trùng)
-    UI --> Customer: Hiển thị trạng thái đơn hàng thành công
-else Nhánh 2: Giao dịch Mới (Chưa từng xử lý key này)
-    API -> Payment: POST /mock-charge { orderId: "ord_101", amount: 65000, method: "MOMO" }
-    activate Payment
-    Payment --> API: Response { success: true/false, txId: "tx_9988" }
-    deactivate Payment
-
-    alt Thanh toán Thất Bại (Số dư không đủ / Thẻ lỗi)
-        API -> DB: BEGIN TRANSACTION
-        activate DB
-        API -> DB: UPDATE orders SET status = 'CANCELLED' WHERE id = 'ord_101'
-        API -> DB: UPDATE products SET stock = stock + quantity WHERE id IN (...)
-        API -> DB: INSERT INTO payments (order_id, status='FAILED', tx_code='tx_9988')
-        API -> DB: COMMIT
-        deactivate DB
-        API --> UI: 400 Bad Request ("Thanh toán thất bại: Không đủ số dư")
-        UI --> Customer: Báo lỗi thanh toán & cho phép chọn phương thức khác
-    else Thanh toán Thành Công (Happy Path)
-        API -> DB: BEGIN TRANSACTION
-        activate DB
-        API -> DB: UPDATE orders SET status = 'PAID' WHERE id = 'ord_101'
-        API -> DB: INSERT INTO payments (order_id, status='COMPLETED', idempotency_key='idem_abc123', tx_code='tx_9988')
-        API -> DB: COMMIT
-        deactivate DB
-
-        API --> UI: 200 OK { status: "PAID", orderId: "ord_101", txCode: "tx_9988" }
-        deactivate API
-
-        UI -> UI: Xóa giỏ hàng (Clear Local Storage)
-        UI -> UI: Điều hướng sang /orders/ord_101/track
-        UI --> Customer: Hiển thị màn hình "Đặt hàng thành công & Theo dõi đơn"
-    end
+alt Key đã COMPLETED trước đó (Retry do mạng chậm)
+  API --> UI : 200 OK { status: 'PAID', isIdempotentReplay: true }
+  UI --> Customer : Trả kết quả cũ (KHÔNG trừ tiền lần 2)
+else Giao dịch mới (đơn phải đang ở trạng thái PENDING)
+  alt Thanh toán thất bại (simulateScenario = INSUFFICIENT_FUNDS)
+    API -> DB : UPDATE Order = 'CANCELLED', hoàn kho BOM & INSERT Payment (FAILED)
+    API --> UI : 400 Bad Request ("Số dư tài khoản không đủ")
+    UI --> Customer : Báo lỗi hoàn kho, giữ nguyên giỏ hàng để thử lại
+  else Thanh toán thành công (Happy Path)
+    API -> DB : UPDATE Order = 'PAID' & INSERT Payment (COMPLETED, idempotencyKey)
+    API --> UI : 200 OK { status: 'PAID', transactionCode }
+    UI -> UI : Xóa giỏ hàng (localStorage) & mở OrderTracker
+    UI --> Customer : Hiện màn hình theo dõi đơn hàng
+  end
 end
+deactivate API
+
+== 3. Theo dõi tiến độ Real-time (Short Polling 3 giây) ==
+
+loop Mỗi 3 giây đến khi COMPLETED hoặc CANCELLED
+  UI -> API : GET /api/orders/:id (no-store)
+  API -> DB : SELECT Order & Payment
+  API --> UI : 200 OK { status: PAID -> PREPARING -> COMPLETED }
+  UI --> Customer : Tự động cập nhật thanh tiến trình
+end
+
 deactivate UI
-
-note over Customer, DB: Order State Machine: PENDING -> PAID -> PREPARING -> COMPLETED
-
 @enduml

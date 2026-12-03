@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
+import { useRouter } from 'next/navigation';
 import { Search, AlertCircle, RefreshCw, Coffee } from 'lucide-react';
 import { Navbar } from '../components/Navbar';
 import { CategoryFilter } from '../components/CategoryFilter';
@@ -10,13 +11,13 @@ import { CartDrawer } from '../components/CartDrawer';
 import { CheckoutModal } from '../components/CheckoutModal';
 import { OrderTracker } from '../components/OrderTracker';
 import { OrderHistoryModal } from '../components/OrderHistoryModal';
-import { AuthModal } from '../components/AuthModal';
 import { Product, api } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 
 const CATEGORIES = ['Tất cả', 'Cà phê', 'Trà sữa', 'Trà trái cây', 'Bánh ngọt'];
 
 export default function HomePage() {
+  const router = useRouter();
   const { isAuthenticated } = useAuth();
   const [products, setProducts] = useState<Product[]>([]);
   const [activeCategory, setActiveCategory] = useState('Tất cả');
@@ -28,10 +29,11 @@ export default function HomePage() {
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
   const [isCartOpen, setIsCartOpen] = useState(false);
   const [isCheckoutOpen, setIsCheckoutOpen] = useState(false);
-  const [isAuthOpen, setIsAuthOpen] = useState(false);
   const [isHistoryOpen, setIsHistoryOpen] = useState(false);
   const [activeOrder, setActiveOrder] = useState<any | null>(null);
   const [promoCode, setPromoCode] = useState<string | undefined>(undefined);
+  const [orderNote, setOrderNote] = useState<string | undefined>(undefined);
+  const [checkoutResetSignal, setCheckoutResetSignal] = useState(0);
 
   const fetchProducts = async (cat: string) => {
     setIsLoading(true);
@@ -40,7 +42,7 @@ export default function HomePage() {
       const data = await api.getProducts(cat);
       setProducts(data);
     } catch (err: any) {
-      setError(err.message || 'Không thể kết nối đến máy chủ API');
+      setError(err.message || 'Không thể kết nối đến hệ thống. Vui lòng thử lại sau.');
     } finally {
       setIsLoading(false);
     }
@@ -50,15 +52,42 @@ export default function HomePage() {
     fetchProducts(activeCategory);
   }, [activeCategory]);
 
+  useEffect(() => {
+    if (!isAuthenticated || typeof window === 'undefined') {
+      return;
+    }
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('checkout') === '1') {
+      const savedPromo = params.get('promo') || undefined;
+      const savedNote = params.get('note') || undefined;
+      if (savedPromo) {
+        setPromoCode(savedPromo);
+      }
+      if (savedNote) {
+        setOrderNote(savedNote);
+      }
+      setIsCheckoutOpen(true);
+      window.history.replaceState({}, '', '/');
+    }
+  }, [isAuthenticated]);
+
   const filteredProducts = products.filter((p) =>
     p.name.toLowerCase().includes(searchQuery.toLowerCase()),
   );
 
-  const handleProceedToCheckout = (promo?: string) => {
+  const handleProceedToCheckout = (promo?: string, note?: string) => {
     setPromoCode(promo);
+    setOrderNote(note);
     setIsCartOpen(false);
     if (!isAuthenticated) {
-      setIsAuthOpen(true);
+      const params = new URLSearchParams({ checkout: '1' });
+      if (promo) {
+        params.set('promo', promo);
+      }
+      if (note) {
+        params.set('note', note);
+      }
+      router.push(`/login?${params.toString()}`);
     } else {
       setIsCheckoutOpen(true);
     }
@@ -75,7 +104,6 @@ export default function HomePage() {
       {/* 1. Header Navigation */}
       <Navbar
         onOpenCart={() => setIsCartOpen(true)}
-        onOpenAuth={() => setIsAuthOpen(true)}
         onOpenHistory={() => setIsHistoryOpen(true)}
       />
 
@@ -193,13 +221,20 @@ export default function HomePage() {
         isOpen={isCheckoutOpen}
         onClose={() => setIsCheckoutOpen(false)}
         onOrderSuccess={handleOrderSuccess}
+        onInventoryChanged={() => fetchProducts(activeCategory)}
         promoCode={promoCode}
+        orderNote={orderNote}
+        resetSignal={checkoutResetSignal}
       />
 
       {activeOrder && (
         <OrderTracker
           order={activeOrder}
           onClose={() => setActiveOrder(null)}
+          onOrderCancelled={() => {
+            fetchProducts(activeCategory);
+            setCheckoutResetSignal((prev) => prev + 1);
+          }}
         />
       )}
 
@@ -207,12 +242,10 @@ export default function HomePage() {
         isOpen={isHistoryOpen}
         onClose={() => setIsHistoryOpen(false)}
         onSelectOrder={(order) => setActiveOrder(order)}
-        onOrderCancelled={() => fetchProducts(activeCategory)}
-      />
-
-      <AuthModal
-        isOpen={isAuthOpen}
-        onClose={() => setIsAuthOpen(false)}
+        onOrderCancelled={() => {
+          fetchProducts(activeCategory);
+          setCheckoutResetSignal((prev) => prev + 1);
+        }}
       />
     </div>
   );
